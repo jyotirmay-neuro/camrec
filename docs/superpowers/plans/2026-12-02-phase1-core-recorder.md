@@ -133,13 +133,23 @@ attributes, ConfigurationEventHandler, PlaceholderParameter behaviour), `tests/u
 
 **Turns green (with T6):** every acceptance test that only needs recordings from fake cameras.
 
-- [ ] **Step 1: Unit tests:** rig.json round trip; `rig.env` contains `CAMREC_FAKE_RIG`; virtual clock advances
+- [x] **Step 1: Unit tests:** rig.json round trip; `rig.env` contains `CAMREC_FAKE_RIG`; virtual clock advances
   camera ticks at nominal fps independent of wall time; `clock_ppm` scales ticks; each `FaultPlan` field
   produces the documented effect at the documented frame; `set_disk_free` consumed by the disk probe;
   `inject(...)` works while streaming; `fake_gpu` encoder registered only when enabled.
-- [ ] **Step 2:** Implement; the fake driver implements the full CameraHandle contract (T7 defines it — write T7
+- [x] **Step 2:** Implement; the fake driver implements the full CameraHandle contract (T7 defines it — write T7
   Step 1 interface first, then this).
-- [ ] **Step 3: Commit + push**: `feat(testing): fake rig, faults and virtual clock`.
+- [x] **Step 3: Commit + push**: `feat(testing): fake rig, faults and virtual clock`.
+
+**Status:** done 2026-12-03.
+- `camrec.drivers.base`: the CameraDriver/CameraHandle contract (plan §5.2) with Frame release semantics,
+  segments, `tick_reset`, `None` for unsupported fields; written here because the fake driver implements it.
+- `camrec.testing.device`: one fake camera shared by `fakepylon` and the fake driver (faults: drops, host stall
+  that overflows the camera buffer keeping the oldest frames, disconnect/reconnect with counter restart).
+- `camrec.testing.rig.FakeRig` (rig.json, `CAMREC_FAKE_RIG`, cross-process control channel, disk-free override),
+  `camrec.core.disk` (every free-space read goes through it), `camrec.testing.fake_gpu`.
+- `camrec.drivers.fake` + `camrec.drivers.get_driver()` (fake when a rig is set; native drivers from Task 7).
+- Acceptance harness: recovery tests now fail fast when the recorder exits (Phase 1 run: ~16 s instead of minutes).
 
 ### Task 4: Core extraction (pipeline out of the single file)
 
