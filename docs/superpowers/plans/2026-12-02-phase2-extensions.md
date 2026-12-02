@@ -54,6 +54,8 @@ post-recording tools (align, NWB, offload), and public, licence-compliant distri
 `test_vaapi_and_videotoolbox_are_registered`, `test_hw_encoder_passes_probe_gate` (needs_gpu_encoder).
 
 - [ ] Re-qualify CRF/GPU quality with `camrec bench` on real footage before bumping imageio-ffmpeg to 0.8.2.
+- [ ] Known break (found in Phase 1 Task 2): with ffmpeg 9.0.2 the joined MKV's packet timestamps come back in µs
+  where the v5.4-derived PTS-grid check expects the Matroska 1 ms base; fix the timebase handling before the bump.
 
 ### Task 5: More sync (RP2040, modes, closed loop, S4–S6)
 

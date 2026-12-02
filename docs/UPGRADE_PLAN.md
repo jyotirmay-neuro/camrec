@@ -1414,6 +1414,9 @@ On the a2A2048-114umBAS (repeat on a FLIR BFS when available):
 8. RP2040 PIO capture design: resolution, SM budget, DMA timestamping. (Phase 2)
 9. `PYLON_CAMEMU`: chunk and trigger emulation coverage; Mono12/16 support. (Phase 1 / Phase 2 pixel formats)
 10. nwbinspector's codec check behaviour on HEVC. (Phase 2, CI)
+11. Does the a2A2048-114umBAS expose a `BalanceWhiteAuto` node, and which pypylon does the lab's v5.4 bundle
+    actually load? With pypylon >= 26.6 placeholders (confirmed on 26.10), v5.4 refuses a camera without that
+    node. If the lab's v5.4 works, the camera must have it. (Phase 1, before Task 7)
 
 ---
 

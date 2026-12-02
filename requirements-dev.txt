@@ -9,7 +9,7 @@ numpy
 opencv-python-headless
 pillow
 pypylon
-imageio-ffmpeg
+imageio-ffmpeg==0.6.0   # ffmpeg 7.1 (v5.4 qualification); bump only in Phase 2 Task 4
 pyserial
 platformdirs
 psutil

@@ -103,16 +103,28 @@ attributes, ConfigurationEventHandler, PlaceholderParameter behaviour), `tests/u
 **Turns green (together with T3–T6):** `test_golden_equivalence_with_v54`, `test_v54_recording_folders_still_readable`,
 `test_v54_crash_folder_is_recovered`.
 
-- [ ] **Step 1:** `git mv`-free copy: `src/camrec/testing/legacy/v54.py` = byte-identical copy of the root
+- [x] **Step 1:** `git mv`-free copy: `src/camrec/testing/legacy/v54.py` = byte-identical copy of the root
   `basler_ir_recorder.py` (assert with a unit test comparing SHA-256 against commit 148cdf6's blob).
-- [ ] **Step 2: Unit tests** for fakepylon: deterministic frames from a seed; ChunkFrameID/ChunkTimestamp
+- [x] **Step 2: Unit tests** for fakepylon: deterministic frames from a seed; ChunkFrameID/ChunkTimestamp
   advance per frame; missing node returns a PlaceholderParameter (pypylon ≥ 26.6 behaviour); `IsAvailable()`.
-- [ ] **Step 3:** `run_v54(rig, seconds, output_dir, codec)`: inject fakepylon via `sys.modules["pypylon"]`, drive
+- [x] **Step 3:** `run_v54(rig, seconds, output_dir, codec)`: inject fakepylon via `sys.modules["pypylon"]`, drive
   `CameraWorker` + `ChunkEncoder` headless (no Tk root: patch the Tk-bound callbacks), honour `crash_after_frames`
   by killing the child process. Inject a frozen clock and `-threads 1` for determinism.
-- [ ] **Step 4:** Freeze golden outputs from v5.4 in `tests/unit/golden/` (RAW MD5s, frame_id/ts columns, FFV1
+- [x] **Step 4:** Freeze golden outputs from v5.4 in `tests/unit/golden/` (RAW MD5s, frame_id/ts columns, FFV1
   decoded MD5s) and a volatile-field list (plan §12.1).
-- [ ] **Step 5: Commit + push**: `test: v5.4 characterisation harness with fakepylon`.
+- [x] **Step 5: Commit + push**: `test: v5.4 characterisation harness with fakepylon`.
+
+**Status:** done 2026-12-03. Findings recorded for later tasks:
+- **pypylon >= 26.6 placeholders (confirmed on pypylon 26.10 + Basler's emulator):** a missing node returns
+  `PlaceholderParameter`; nodes have `IsReadable/IsWritable/IsValid` (no `IsAvailable`); a missing chunk raises
+  `AttributeError`. v5.4 then refuses any camera without `BalanceWhiteAuto` ("BalanceWhiteAuto = ?"); pinned by
+  `test_v54_refuses_placeholder_nodes`. The run_v54 harness models the pre-26.6 raising behaviour, which matches
+  v5.4 working in the lab. Bench item added (plan §16 item 11). Task 7's Basler driver must use `IsValid()`.
+- **ffmpeg 9 (imageio-ffmpeg 0.8.2) breaks v5.4's join:** the joined MKV's timestamps come back in µs where v5.4
+  expects ms ("frame times are not on the 1/fps grid"). Phase 1 pins imageio-ffmpeg `>=0.6,<0.7` (ffmpeg 7.1);
+  the bump is Phase 2 Task 4 and must fix the PTS check.
+- **pylon 26.08.1 SDK is installed on the dev PC** (`C:\Program Files\Basler\pylon`, `ProducerU3V.cti` on
+  `GENICAM_GENTL64_PATH`): usable for Phase 2 Task 1's GenTL test and for `PYLON_CAMEMU` runs.
 
 ### Task 3: Fake rig and fake driver
 
