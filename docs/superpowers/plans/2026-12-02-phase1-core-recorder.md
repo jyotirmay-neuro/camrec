@@ -328,7 +328,14 @@ when a camera is attached, basler).
 `test_free_run_stops_on_user_stop`, `test_free_run_stops_cleanly_at_disk_reserve`,
 `test_duration_too_long_via_controller`.
 
-- [ ] Frame-exact stop on camera time; host-clock backup; `disk_reserve` clean stop (plan §7.7). Commit + push.
+- [x] Frame-exact stop on camera time; host-clock backup; `disk_reserve` clean stop (plan §7.7). Commit + push.
+
+**Status:** done 2026-12-03. The behaviour already shipped with the Controller in Task 6, so no
+`core/duration.py`: `Recording._check_duration` (camera time, per segment) and `Recording._monitor` (host-clock
+backup 2 s after the deadline while no frames arrive; disk-reserve stop) live in `controller/camera_session.py`.
+All five tests are green; `test_fixed_24h_duration_on_virtual_clock` takes ~3.5 min. Added a unit test for the
+host-clock backup (camera unplugged for good mid-run). The stop counts N frames for N periods, so a 24 h run at
+1 fps records 86 400 frames (the test accepts N or N+1).
 
 ### Task 10: Multi-camera
 

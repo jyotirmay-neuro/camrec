@@ -241,3 +241,23 @@ def test_camera_in_use_is_refused_until_released(tmp_path):
     finally:
         first.close()
         second.close()
+
+
+def test_fixed_duration_host_clock_backup_while_camera_is_lost(tmp_path):
+    """Camera unplugged for good mid-run: the host clock ends the fixed duration (plan §7.7 backup)."""
+    from camrec.testing import FaultPlan
+    rig = FakeRig(cameras=[a2a()], faults={"FAKE0001": FaultPlan(disconnect_after_frames=15)}, clock="real",
+                  workdir=tmp_path / "rig")
+    ctl = Controller(output_dir=tmp_path / "out", env=rig.env)
+    try:
+        cam = ctl.open_session(vendor="basler").add_camera("FAKE0001", subject_id="m1")
+        cam.configure(duration="00:00:02", codec="FFV1")
+        t0 = time.monotonic()
+        cam.start()
+        res = cam.wait_finished(timeout=120)
+        assert res.stop_reason == "duration_reached"
+        assert time.monotonic() - t0 < 30, "stopped by the host clock, not left waiting for the camera"
+        assert res.summary["frames"]["recorded"] == 15
+        assert res.summary["joined"]["verified"] is True
+    finally:
+        ctl.close()
