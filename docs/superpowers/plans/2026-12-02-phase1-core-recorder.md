@@ -296,10 +296,29 @@ when a camera is attached, basler).
 
 **Turns green:** all of `test_p1_camera_models.py` except `test_sync_qualification_s1_to_s3` (T13).
 
-- [ ] Implement schema `camdesc/1` per docs/design/camera_model_library.md (closed vocabularies, scope-gated
+- [x] Implement schema `camdesc/1` per docs/design/camera_model_library.md (closed vocabularies, scope-gated
   requirements, conflict classes, demotion rules); built-in a2A2048 descriptor with provenance.
-- [ ] Matching precedence + `AmbiguousMatch` + family-glob cap; probe (read-only + active with snapshot/restore);
+- [x] Matching precedence + `AmbiguousMatch` + family-glob cap; probe (read-only + active with snapshot/restore);
   record tests R1–R8 against the fake driver; exclusions → `ExcludedCamera`. Commit + push.
+
+**Status:** done 2026-12-03. 20 of 21 tests in `test_p1_camera_models.py` are green; the sync one waits for Task 13.
+- `camrec.models`: schema (`camdesc/1` vocabularies, scope-gated REC fields, header-first TOML), library
+  (built-in < lab < user, `inherits` resolved child-wins), matching (§5 score tuple; exact tie → `AmbiguousMatch`;
+  family glob → "inferred"; no match → "provisional" over the generic dialect; unit overlays), probe (passive +
+  active with restore; conflicts are class P, camera wins), qualify (R1–R8), `UserLibrary` (revision bump,
+  REC edit → record L1, SYNC/electrical edit → sync L1), CLI `camrec models list|show|validate|probe|qualify|
+  export|import`.
+- Built-ins: `generic/_dialect/sfnc2`, `basler/_dialect/ace2-usb`, `basler/_family/ace2-usb-mono` (`a2A*um*`),
+  `basler/a2A2048-114umBAS` (L1: declared, not bench-qualified; line voltages `in.v_abs_max = "to_fill"`, so
+  input roles stay off until filled).
+- Controller: `CameraSession.descriptor_level(scope)`; `configure(roles=…)` needs a sync-L3 descriptor whose lines
+  carry electrical data; `camera_model.resolved.toml` = descriptor + `[session]` (match, levels, conflicts,
+  probe). A conflict-free exact L1 match is L2 for that session.
+- Deviations: a hand-written validator instead of pydantic (not a dependency). Matching ignores sensor size
+  (fake cameras are 64×48); a size difference is a probe conflict instead. On fake rigs R5 is "n/a"
+  (simulated clock), R7/R8 are injected (new `host_stall` control); on hardware R7 asks the user and R8 sleeps.
+  R3 plans at 90 % of min(resulting fps, declared `max_full_mono8`).
+- `RawNode` gained `entries/min/max/inc` (both drivers). Real-camera qualification still needs the bench.
 
 ### Task 9: Recording duration
 

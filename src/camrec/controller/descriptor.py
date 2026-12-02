@@ -1,58 +1,61 @@
-"""The camera descriptor a recording is made with (camera model library, plan §5.3).
+"""The camera descriptor a recording is made with (camera model library, plan §5.3, design §7).
 
-Phase 1 Task 8 builds the real library (schema camdesc/1, matching, probe, qualification). Until then every
-camera gets a minimal resolved descriptor taken from what the driver reports, honestly marked
-`provisional`: the id, revision, content hash and levels the recording metadata needs are all real, and the
-resolved TOML written next to the recording says where each value came from.
+At add_camera the library picks the descriptor (`camrec.models.match`); when the recording opens the camera,
+the passive probe reads what the camera reports and compares it: on a conflict the camera wins for this
+session and the conflict is recorded. The resolved descriptor (declared content plus a `[session]` table with
+the match, levels, conflicts and probed values) is written as `camera_model.resolved.toml` next to the
+recording; the summary keeps its id, revision, content hash and the session's levels.
+
+Session levels: the stored level of the matched descriptor; a declared-only (L1) exact match whose probe found
+no conflict is L2 for this session. Family globs stay "inferred" and unknown models "provisional".
 """
 
 from __future__ import annotations
 
-import hashlib
-import json
+from dataclasses import asdict
 from typing import Any
 
-import tomlkit
+from camrec.drivers.base import DeviceInfo
+from camrec.models import schema
+from camrec.models.library import SOURCE_LABEL
+from camrec.models.match import Match
+from camrec.models.probe import find_conflicts, read_fields
 
-from camrec.drivers.base import Capabilities, DeviceInfo
 
-BUILTIN_MODELS = {("basler", "a2A2048-114umBAS")}       # the descriptor that ships from Phase 1 (Task 8)
+def session_levels(m: Match, conflicts: list) -> tuple[str, str]:
+    def promote(level: str) -> str:
+        return "L2" if level == "L1" and m.kind == "exact" and not conflicts else level
+    return promote(m.level_record), promote(m.level_sync)
 
 
-def resolve(info: DeviceInfo, caps: Capabilities) -> dict[str, Any]:
+def resolve(m: Match, info: DeviceInfo, handle) -> dict[str, Any]:
     """The resolved descriptor for this camera as a plain dict (written as camera_model.resolved.toml)."""
-    builtin = (info.vendor, info.model) in BUILTIN_MODELS
-    body = {
-        "id": f"{info.vendor}/{info.model}",
-        "match": {"vendor": info.vendor, "model": info.model, "interface": info.interface},
-        "sensor": {"width_px": caps.width_max, "height_px": caps.height_max,
-                   "pixel_formats": list(caps.pixel_formats)},
-        "timing": {"tick_hz": caps.tick_hz, "fps_max": caps.fps_max},
-        "io": {"line_names": list(caps.lines), "trigger": caps.trigger},
-        "metadata": {"chunk_fields": sorted(m.value for m in caps.metadata)},
+    d = m.descriptor
+    fields = read_fields(handle, info)
+    conflicts = find_conflicts(d, fields)
+    level_record, level_sync = session_levels(m, conflicts)
+    data = d.to_dict()
+    data.setdefault("revision", d.revision)
+    for c in conflicts:                         # the camera wins for this session
+        if c.key == "sensor":
+            schema.dotted_set(data, "sensor.width_px", fields["sensor.width_px"])
+            schema.dotted_set(data, "sensor.height_px", fields["sensor.height_px"])
+    data["session"] = {
+        "serial": info.serial, "firmware": info.firmware, "route": info.route,
+        "source": SOURCE_LABEL.get(d.source, d.source), "path": str(d.path or ""), "match_kind": m.kind,
+        "explain": m.explain(), "content_hash": d.content_hash(),
+        "level_record": level_record, "level_sync": level_sync,
+        "conflicts": [{k: v for k, v in asdict(c).items() if v is not None} for c in conflicts],
+        "probe": {k: v for k, v in fields.items() if v is not None},
     }
-    content_hash = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-    return {
-        **body,
-        "revision": 1 if builtin else 0,
-        "content_hash": content_hash,
-        "level_record": "provisional",
-        "level_sync": "provisional",
-        "meta": {"source": "builtin" if builtin else "driver",
-                 "note": "Phase 1 Task 6 placeholder: values read from the driver, not from the qualified "
-                         "model library (Task 8). Not qualified for synced recording."},
-    }
+    return data
 
 
 def summary_fields(desc: dict[str, Any]) -> dict[str, Any]:
-    return {k: desc[k] for k in ("id", "revision", "content_hash", "level_record", "level_sync")}
+    s = desc["session"]
+    return {"id": desc["id"], "revision": int(desc.get("revision", 0) or 0), "content_hash": s["content_hash"],
+            "level_record": s["level_record"], "level_sync": s["level_sync"]}
 
 
 def to_toml(desc: dict[str, Any]) -> str:
-    def clean(v):
-        if isinstance(v, dict):
-            return {k: clean(x) for k, x in v.items() if x is not None}
-        if isinstance(v, list):
-            return [clean(x) for x in v if x is not None]
-        return v
-    return tomlkit.dumps(clean(desc))
+    return schema.dumps(desc)

@@ -65,6 +65,7 @@ class Controller:
         self.decisions = DecisionQueue()
         self.events: list[tuple[float, str, dict]] = []
         self._drivers: dict[str, base.CameraDriver] = {}
+        self._library = None
         self._lock = threading.RLock()
         self.closed = False
         self.tools = detect_ffmpeg_tools()
@@ -83,6 +84,22 @@ class Controller:
             if drv is None:
                 drv = self._drivers[vendor] = get_driver(vendor, self.env)
             return drv
+
+    def library(self):
+        """The camera model library (built-ins + the user library), loaded once per controller."""
+        with self._lock:
+            if self._library is None:
+                from camrec.models.library import Library
+                self._library = Library()
+            return self._library
+
+    def match_descriptor(self, info: base.DeviceInfo):
+        """The descriptor for a camera; an ambiguous match records provisionally (the reason is kept)."""
+        from camrec.models.probe import match_device
+        m = match_device(info, self.library())
+        if m.note:
+            log.warning(f"{info.serial}: {m.note}")
+        return m
 
     def enumerate(self) -> list[base.DeviceInfo]:
         """Every camera any driver can see (the fake rig, or the native SDKs)."""

@@ -53,6 +53,8 @@ class FakeHandle:
         self.device = device
         self.info = info
         self.caps = self._read_caps()
+        # Camera time is not paced by the host clock (virtual rig clock): tick-rate checks cannot run.
+        self.simulated_clock = device.clock != "real"
         self._grabbing = False
         self._segment = 0
         self._settings: base.ImageSettings | None = None
@@ -134,7 +136,8 @@ class FakeHandle:
             "binning": (int(v("BinningHorizontal")), int(v("BinningVertical"))),
             "roi": (int(v("OffsetX")), int(v("OffsetY")), int(v("Width")), int(v("Height"))),
             "pixel_format": str(v("PixelFormat"))}
-        if settings.exposure_us is not None                 and abs(values["exposure_us"] - settings.exposure_us) > max(1.0, 0.002 * settings.exposure_us):
+        if settings.exposure_us is not None \
+                and abs(values["exposure_us"] - settings.exposure_us) > max(1.0, 0.002 * settings.exposure_us):
             warnings.append(f"exposure is {values['exposure_us']:.1f} us, not the requested "
                             f"{settings.exposure_us:.1f} us (outside the camera's range?)")
         if settings.gain_db is not None and abs(values["gain_db"] - settings.gain_db) > 0.05:
@@ -241,7 +244,14 @@ class FakeHandle:
         node = self._node(name)
         if node is None:
             return None
-        return base.RawNode(name=name, value=node.Value, writable=node.IsWritable())
+        def attr(a):
+            try:
+                return getattr(node, a)
+            except Exception:  # noqa: BLE001 - not this node's kind
+                return None
+        return base.RawNode(name=name, value=attr("Value"), writable=node.IsWritable(),
+                            entries=tuple(str(x) for x in (attr("Symbolics") or ())),
+                            min=attr("Min"), max=attr("Max"), inc=attr("Inc"))
 
     def on_removed(self, callback: Callable[[], None]) -> None:
         adapter = _RemovalAdapter(callback)

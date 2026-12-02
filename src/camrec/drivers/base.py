@@ -173,6 +173,10 @@ class RawNode:
     name: str
     value: Any
     writable: bool
+    entries: tuple[str, ...] = ()       # enumeration entries the camera offers (empty for non-enums)
+    min: float | None = None
+    max: float | None = None
+    inc: float | None = None
 
 
 @runtime_checkable

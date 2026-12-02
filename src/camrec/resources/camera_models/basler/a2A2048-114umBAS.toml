@@ -1,0 +1,138 @@
+schema = "camdesc"
+schema_version = 1
+id = "basler/a2A2048-114umBAS"
+revision = 1
+inherits = "basler/_dialect/ace2-usb"
+
+[meta]
+title = "Basler ace 2 R Basic a2A2048-114umBAS (USB3, mono)"
+datasheet_urls = ["https://docs.baslerweb.com/timestamp", "https://docs.baslerweb.com/data-chunks"]
+notes = "Owner's reference camera; v5.4 behaviour is the baseline. Not bench-qualified yet (no camera on the CI)."
+
+[match]
+vendor = "basler"
+model = "a2A2048-114umBAS"
+interfaces = ["usb3"]
+routes = ["pylon", "gentl"]
+
+[identity]
+family = "ace2"
+dialect = "basler.ace2"
+scan_type = "areascan"
+color = "mono"
+shutter = "global"
+
+[sensor]
+width_px = 2064                 # v5.4 SENSOR_WIDTH (WidthMax at binning 1)
+height_px = 1552
+
+[roi]
+width_inc = "to_probe"
+height_inc = "to_probe"
+offset_x_inc = "to_probe"
+offset_y_inc = "to_probe"
+write_order = ["OffsetX=0", "OffsetY=0", "Width", "Height", "OffsetX", "OffsetY"]
+
+[[binning.stages]]
+selector = "Sensor"
+factors_h = "to_probe"
+factors_v = "to_probe"
+modes = ["average", "sum"]
+speed_gain = "unknown"
+applies = "mono"
+
+[[binning.stages]]
+selector = "Region1"
+factors_h = [1, 2, 4]
+factors_v = [1, 2, 4]
+modes = ["average", "sum"]
+speed_gain = "unknown"
+applies = "mono"
+
+[binning]
+coerce = { "3" = 2 }           # v5.4: binning 3 silently becomes 2
+mode_names = { average = "Average", sum = "Sum" }
+
+[[pixel.formats]]
+pfnc = "Mono8"
+vendor_name = "Mono8"
+container_bits = 8
+significant_bits = 8
+packing = "none"
+ffmpeg_pix_fmt = "gray"
+
+[[pixel.formats]]
+pfnc = "Mono12p"
+vendor_name = "Mono12p"
+container_bits = 16
+significant_bits = 12
+packing = "pfnc_lsb"
+ffmpeg_pix_fmt = "gray12le"
+
+[metadata]
+frame_id_source = "chunk_frame_id"
+frame_id_bits = 64
+frame_id_counts_internal_drops = "yes"   # v5.4: FrameID counts camera drops, BlockID does not; re-confirmed by R8
+line_status_latch = "unknown"            # S4
+
+[controls]
+exposure = { min_us = 21.0, max_us = "to_probe", inc_us = "to_probe" }
+gain = { kind = "db", min = 0.0, max = "to_probe", analog_max_db = 24.0 }
+frame_rate = { present = true, enable_type = "bool", max_full_mono8 = 114.0 }
+
+[defaults]
+exposure_us = 10000
+gain_db = 0.0
+fps = 30
+
+[[io.lines]]
+name = "Line1"
+direction = "in"
+kind = "opto_in"
+shared_with = "none"
+allowed_roles = ["trigger_in", "ttl_in", "barcode_in"]
+in = { v_high_min = 2.2, i_min_ma = 5.0, delay_rise_us = [4.5, 7.5], delay_fall_us = [19.0, 28.0], v_abs_max = "to_fill" }
+
+[[io.lines]]
+name = "Line2"
+direction = "inout"
+kind = "gpio_open_collector"
+shared_with = "none"
+allowed_roles = ["trigger_in", "ttl_in", "barcode_in", "exposure_out", "frame_wait_out", "primary_trigger_out", "user_out"]
+in = { v_low_max = 0.8, v_high_min = 2.0, delay_rise_us = [0.0, 1.0], delay_fall_us = [0.0, 1.0], v_abs_max = "to_fill" }
+out = { type = "open_collector", pullup_v_min = 3.3, pullup_v_max = 24.0, i_max_ma = 50.0, internal_pullup_ohm = 650 }
+line_sources = { exposure_out = "ExposureActive", frame_wait_out = "FrameTriggerWait", user_out = "UserOutput1" }
+
+[[io.lines]]
+name = "Line3"
+direction = "inout"
+kind = "gpio_open_collector"
+shared_with = "none"
+allowed_roles = ["trigger_in", "ttl_in", "barcode_in", "exposure_out", "frame_wait_out", "primary_trigger_out", "user_out"]
+in = { v_low_max = 0.8, v_high_min = 2.0, delay_rise_us = [0.0, 1.0], delay_fall_us = [0.0, 1.0], v_abs_max = "to_fill" }
+out = { type = "open_collector", pullup_v_min = 3.3, pullup_v_max = 24.0, i_max_ma = 50.0, internal_pullup_ohm = 650 }
+line_sources = { exposure_out = "ExposureActive", frame_wait_out = "FrameTriggerWait", user_out = "UserOutput2" }
+
+[baseline]
+user_set = "Default"
+
+[[verify.bench]]
+id = "counter_value_chunk"
+question = "Is ChunkCounterValue present and does it count ignored edges?"
+status = "pending"
+test = "S2"
+
+[[verify.bench]]
+id = "line_status_latch"
+question = "Is LineStatusAll latched at exposure start or end?"
+status = "pending"
+test = "S4"
+
+[provenance]
+"timing.tick_hz" = { src = "datasheet", ref = "https://docs.baslerweb.com/timestamp" }
+"sensor" = { src = "datasheet", ref = "basler_ir_recorder.py v5.4 SENSOR_WIDTH/SENSOR_HEIGHT" }
+"io.lines.0" = { src = "datasheet", ref = "UPGRADE_PLAN §3.1 (Basler a2A2048 I/O spec)" }
+"io.lines.1" = { src = "datasheet", ref = "UPGRADE_PLAN §3.1 (Basler a2A2048 I/O spec)" }
+"io.lines.2" = { src = "datasheet", ref = "UPGRADE_PLAN §3.1 (Basler a2A2048 I/O spec)" }
+"metadata.frame_id_counts_internal_drops" = { src = "bench", ref = "basler_ir_recorder.py v5.4 continuity check" }
+"binning.coerce" = { src = "bench", ref = "basler_ir_recorder.py v5.4 L139" }

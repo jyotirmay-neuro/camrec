@@ -1,0 +1,94 @@
+schema = "camdesc"
+schema_version = 1
+id = "basler/_dialect/ace2-usb"
+revision = 1
+abstract = true
+inherits = "generic/_dialect/sfnc2"
+
+[meta]
+title = "Basler ace 2 / boost R / dart M,R over USB3 (pylon)"
+datasheet_urls = ["https://docs.baslerweb.com/timestamp", "https://docs.baslerweb.com/data-chunks"]
+
+[identity]
+dialect = "basler.ace2"
+family = "ace2"
+scan_type = "areascan"
+
+[timing]
+tick_hz = 1.0e9
+tick_source = "declared"        # USB/ace 2 expose no tick-frequency node
+timestamp_bits = 64
+latch_point = "selectable"      # BslChunkTimestampSelector
+latch_nodes = { latch = "TimestampLatch", value = "TimestampLatchValue" }
+ptp = { available = false }
+
+[metadata]
+frame_id_source = "chunk_frame_id"
+crc_kind = "sdk_check"
+
+[metadata.chunks]
+timestamp = { selector = "Timestamp", data_node = "ChunkTimestamp" }
+frame_id = { selector = "FrameID", data_node = "ChunkFrameID" }
+exposure_time = { selector = "ExposureTime", data_node = "ChunkExposureTime" }
+gain = { selector = "Gain", data_node = "ChunkGain" }
+crc = { selector = "PayloadCRC16", data_node = "ChunkPayloadCRC16" }
+line_status = { selector = "LineStatusAll", data_node = "ChunkLineStatusAll" }
+counter_value = { selector = "CounterValue", data_node = "ChunkCounterValue" }
+
+[nodes]
+exposure_time = { candidates = ["ExposureTime"], kind = "float_us" }
+exposure_time_effective = { candidates = ["BslEffectiveExposureTime"], kind = "float_us" }
+gain = { candidates = ["Gain"], kind = "float_db" }
+frame_rate = { candidates = ["AcquisitionFrameRate"], kind = "float_us" }
+frame_rate_enable = { candidates = ["AcquisitionFrameRateEnable"], kind = "bool" }
+resulting_frame_rate = { candidates = ["BslResultingAcquisitionFrameRate", "ResultingFrameRate"], kind = "float_us" }
+link_throughput_limit = { candidates = ["DeviceLinkThroughputLimit"], kind = "raw_int" }
+link_throughput_mode = { candidates = ["DeviceLinkThroughputLimitMode"], kind = "enum" }
+device_temperature = { candidates = ["DeviceTemperature"], kind = "raw_int" }
+
+[controls]
+gain = { kind = "db", min = "to_probe", max = "to_probe" }
+frame_rate = { present = true, enable_type = "bool" }
+
+[processing]
+autos_off = [
+    { node = "ExposureAuto", off_value = "Off" },
+    { node = "GainAuto", off_value = "Off" },
+    { node = "BalanceWhiteAuto", off_value = "Off" },
+]
+neutral = [
+    { node = "LUTEnable", value = false },
+    { node = "Gamma", value = 1.0, tol = 1e-3 },
+    { node = "BslBrightness", value = 0.0, tol = 1e-3 },
+    { node = "BslContrast", value = 0.0, tol = 1e-3 },
+    { node = "BslContrastMode", value = "Linear" },
+    { node = "DigitalShift", value = 0 },
+]
+
+[trigger]
+frame_selector = "FrameStart"
+burst_selector = "FrameBurstStart"
+activations = ["RisingEdge", "FallingEdge", "AnyEdge", "LevelHigh", "LevelLow"]
+overlap = "always"
+missed_behaviour = "ignored_event"
+
+[counters]
+at_limit = "stop"
+counts_ignored_edges = "unknown"
+
+[events.map]
+trigger_missed = "FrameTriggerMissed"
+frame_start = "FrameStart"
+exposure_end = "ExposureEnd"
+buffer_overrun = "FrameBufferOverrun"
+event_overrun = "Overrun"
+temperature = "TemperatureStatusChanged"
+
+[transport]
+link = { limit_node = "DeviceLinkThroughputLimit", mode_node = "DeviceLinkThroughputLimitMode", affects_readout = false }
+buffers = { min_count = 50, max_count = 600, target_bytes = 268435456, handling_mode = "OldestFirst" }
+loss_counters = { missed = "Statistic_Missed_Frame_Count", failed = "Statistic_Failed_Buffer_Count", resync = "Statistic_Resynchronization_Count" }
+device_error_counters = { dropped_blocks = "BsliTransferDroppedBlockCount", usb_link = "BsliNumUsbLnkErrors", usb_phy = "BsliNumUsbPhyErrors" }
+
+[provenance]
+"timing.tick_hz" = { src = "datasheet", ref = "https://docs.baslerweb.com/timestamp" }

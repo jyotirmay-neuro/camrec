@@ -97,6 +97,7 @@ def bound(devices: Callable[[], Iterable[FakeDevice]]) -> types.ModuleType:
                 os._exit(CRASH_EXIT_CODE)        # a crash: no cleanup, exactly what recovery must handle
             return super().RetrieveResult(timeout_ms, handling)
 
+    mod.SIMULATED_CLOCK = any(d.clock != "real" for d in devices())
     mod.TlFactory = TlFactory
     mod.InstantCamera = InstantCamera
     return mod

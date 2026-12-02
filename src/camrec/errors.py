@@ -26,6 +26,10 @@ class ExcludedCamera(CamrecError):
     """The camera type is permanently excluded (line-scan, BCON/MIPI/GMSL, Camera Link, 3D/ToF)."""
 
 
+class AmbiguousMatch(CamrecError):
+    """Several camera model descriptors match a camera equally well (an exact tie is never a silent pick)."""
+
+
 class ProfileError(CamrecError):
     """A profile or configuration value is invalid; the message names the offending key."""
 

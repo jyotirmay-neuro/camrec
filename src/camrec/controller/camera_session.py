@@ -49,6 +49,7 @@ from camrec.core.speed import saved_speed_table
 from camrec.core.util import atomic_write_json, host_ns, mib, read_json, sanitize_name, unique_dir, utc_iso_ns
 from camrec.drivers import base
 from camrec.errors import CameraInUse, CamrecError, ProfileError, RefusedByPreflight, SubjectRequired
+from camrec.models import schema as models_schema
 from camrec.platform import acquire_instance_lock
 from camrec.platform.compat import (
     THREAD_PRIORITY_HIGHEST,
@@ -107,6 +108,33 @@ class CameraSession:
                                       chunk_minutes=session.chunk_minutes,
                                       ram_buffer_bytes=session.ram_buffer_bytes)
         self.recordings: list[Recording] = []
+        self.match = session.controller.match_descriptor(info)
+
+    def descriptor_level(self, scope: str = "record") -> str:
+        """The matched descriptor's level for `scope` (record | sync): L0-L4, "inferred" or "provisional"."""
+        if scope not in ("record", "sync"):
+            raise ValueError(f"scope must be record or sync, not {scope!r}")
+        return self.match.level(scope)
+
+    def _check_roles(self, roles: dict) -> None:
+        """Line roles drive or read camera I/O: only a sync-qualified (L3) descriptor whose lines carry
+        electrical data may assign them (design §6; never guess a voltage)."""
+        level = self.descriptor_level("sync")
+        if level not in ("L3", "L4"):
+            raise ProfileError(f"roles: camera {self.serial} ({self.info.model}) is {level} for sync; line roles "
+                               "need a descriptor qualified for sync (L3) with electrical data for every line")
+        lines = {ln.get("name"): ln for ln in (self.match.descriptor.get("io.lines") or []) if isinstance(ln, dict)}
+        for role, line in roles.items():
+            ln = lines.get(line)
+            if ln is None:
+                raise ProfileError(f"roles.{role}: {line!r} is not a line of {self.match.descriptor.id}")
+            if role not in (ln.get("allowed_roles") or []):
+                raise ProfileError(f"roles.{role}: not allowed on {line} ({', '.join(ln.get('allowed_roles') or [])})")
+            if role in models_schema.INPUT_ROLES and not isinstance((ln.get("in") or {}).get("v_abs_max"), (int, float)):
+                raise ProfileError(f"roles.{role}: {line} has no in.v_abs_max (electrical data); fill it first")
+            if role in models_schema.OUTPUT_ROLES and not isinstance((ln.get("out") or {}).get("pullup_v_max"),
+                                                                     (int, float)):
+                raise ProfileError(f"roles.{role}: {line} has no out.pullup_v_max (electrical data); fill it first")
 
     def __repr__(self) -> str:
         return f"<CameraSession {self.serial} subject={self.subject_id!r} state={self.state}>"
@@ -148,6 +176,8 @@ class CameraSession:
                 raise ProfileError(f"encoder: {encoder!r} is not one of {', '.join(ENCODER_CHOICES)}")
             cfg.encoder = encoder
         if roles is not None:
+            if roles:
+                self._check_roles(dict(roles))
             cfg.roles = dict(roles)
         if pixel_format is not None:
             cfg.pixel_format = pixel_format
@@ -284,7 +314,7 @@ class Recording:
         self._ref_params = (applied.values.get("exposure_us"), applied.values.get("gain_db"))
         self.metadata = handle.enable_metadata(set(base.MetaField))
         self.tick_hz = handle.caps.tick_hz if base.MetaField.TIMESTAMP in self.metadata else None
-        self.descriptor = descriptors.resolve(info, handle.caps)
+        self.descriptor = descriptors.resolve(self.cam.match, info, handle)
         handle.on_removed(self._removed.set)
 
         # RAM pool (v5.4 sizing, capped at POOL_MAX_SECONDS of video)

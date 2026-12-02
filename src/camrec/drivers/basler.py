@@ -184,6 +184,7 @@ class BaslerHandle:
         self.cam = None
         self._open(device_info)
         self.caps = self._read_caps()
+        self.simulated_clock = bool(getattr(self._pylon, "SIMULATED_CLOCK", False))
 
     # -- open / close
     def _open(self, device_info) -> None:
@@ -577,7 +578,12 @@ class BaslerHandle:
     def raw_node(self, name: str) -> base.RawNode | None:
         if not self.n.readable(name):
             return None
-        return base.RawNode(name=name, value=self.n.value(name), writable=self.n.writable(name))
+        node = self.n.get(name)
+        lim = self.n.limits(name)
+        return base.RawNode(name=name, value=self.n.value(name), writable=self.n.writable(name),
+                            entries=tuple(self.n.symbolics(name)),
+                            min=lim[0] if lim else None, max=lim[1] if lim else None,
+                            inc=_safe(lambda: node.Inc))
 
     def on_removed(self, callback: Callable[[], None]) -> None:
         self._callbacks.append(callback)

@@ -380,6 +380,16 @@ class FakeDevice:
                 continue
             if cmd.get("kind") == "disconnect":
                 self.disconnect(cmd.get("for_s"))
+            elif cmd.get("kind") == "host_stall":
+                self.stall(float(cmd.get("for_s", 3.0)))
+
+    def stall(self, for_s: float) -> None:
+        """The host stops reading for `for_s` seconds (from the next frame): the camera keeps what its own
+        buffer holds and drops the rest; FrameID counts the drops, BlockID does not (v5.4 behaviour)."""
+        with self.lock:
+            exposed = round(for_s * self.fps())
+            kept = min(exposed, self.camera_buffer_frames)
+            self._drop.update(range(self._next_frame_id + kept, self._next_frame_id + exposed))
 
     def disconnect(self, for_s: float | None) -> None:
         with self.lock:
