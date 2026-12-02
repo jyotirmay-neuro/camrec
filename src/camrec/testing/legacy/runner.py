@@ -32,10 +32,12 @@ POOL_BYTES = 64 * 1024 * 1024
 
 
 def run_v54(rig, seconds: float, output_dir: Path, codec: str = "FFV1", serial: str | None = None,
-            timeout: float = 600.0) -> Path:
+            timeout: float = 600.0, core: bool = False) -> Path:
     """Record `seconds` worth of frames with v5.4; return the recording folder.
 
     `rig` is a RigSpec or anything with `to_dict()` giving {"cameras": [...], "faults": {...}} (e.g. FakeRig).
+    `core=True` keeps v5.4's camera worker but routes every pipeline name through `camrec.core` (and
+    `camrec.platform.compat`): the golden test then proves the extracted modules behave exactly like v5.4.
     """
     spec = rig if isinstance(rig, RigSpec) else RigSpec.from_dict(rig.to_dict())
     cam = next(c for c in spec.cameras if serial is None or c.serial == serial)
@@ -47,7 +49,7 @@ def run_v54(rig, seconds: float, output_dir: Path, codec: str = "FFV1", serial: 
         rig_file.write_text(json.dumps(spec.to_dict()), encoding="utf-8")
         proc = subprocess.run(
             [sys.executable, "-m", "camrec.testing.legacy.child", "--rig", str(rig_file), "--serial", cam.serial,
-             "--out", str(output_dir), "--frames", str(frames), "--codec", codec],
+             "--out", str(output_dir), "--frames", str(frames), "--codec", codec, *(["--core"] if core else [])],
             capture_output=True, text=True, timeout=timeout)
     lines = [json.loads(line) for line in proc.stdout.splitlines() if line.startswith("{")]
     crashed = proc.returncode == CRASH_EXIT_CODE
@@ -57,6 +59,55 @@ def run_v54(rig, seconds: float, output_dir: Path, codec: str = "FFV1", serial: 
 
 
 # ---------------------------------------------------------------------------- child process
+
+CORE_MODULES = ("camrec.core.config", "camrec.core.log", "camrec.core.logs", "camrec.platform.compat",
+                "camrec.core.util", "camrec.core.ffmpeg", "camrec.core.frames", "camrec.core.pool",
+                "camrec.core.raw_writer", "camrec.core.jobs", "camrec.core.encoders", "camrec.core.recovery",
+                "camrec.core.verify", "camrec.core.timing", "camrec.core.encode_service",
+                "camrec.core.user_settings", "camrec.core.speed")
+
+
+def _module_definitions(module) -> set[str]:
+    """Names a module binds itself at top level (not names it imports)."""
+    import ast
+    import inspect
+    tree = ast.parse(inspect.getsource(module))
+    names: set[str] = set()
+
+    def visit(stmts):
+        for s in stmts:
+            if isinstance(s, (ast.FunctionDef, ast.ClassDef, ast.AsyncFunctionDef)):
+                names.add(s.name)
+            elif isinstance(s, ast.Assign):
+                for tgt in s.targets:
+                    if isinstance(tgt, ast.Name):
+                        names.add(tgt.id)
+            elif isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name):
+                names.add(s.target.id)
+            elif isinstance(s, ast.If):
+                visit(s.body)
+                visit(s.orelse)
+            elif isinstance(s, ast.Try):
+                visit(s.body)
+                for h in s.handlers:
+                    visit(h.body)
+    visit(tree.body)
+    return names
+
+
+def route_v54_through_core(v54) -> int:
+    """Replace every pipeline name in the v5.4 module with its camrec.core counterpart. v5.4's own code looks
+    names up in its module globals at call time, so CameraWorker then runs on the extracted modules."""
+    import importlib
+    count = 0
+    for name in CORE_MODULES:
+        module = importlib.import_module(name)
+        for attr in _module_definitions(module):
+            if hasattr(v54, attr):
+                setattr(v54, attr, getattr(module, attr))
+                count += 1
+    return count
+
 
 def _wait(predicate, timeout: float, what: str) -> None:
     deadline = time.monotonic() + timeout
@@ -79,6 +130,10 @@ def _child(args: argparse.Namespace) -> int:
     logging.basicConfig(level=logging.WARNING, stream=sys.stderr)
 
     from camrec.testing.legacy import v54  # after fakepylon is installed
+
+    if args.core:
+        patched = route_v54_through_core(v54)
+        print(json.dumps({"core_names": patched}), flush=True)
 
     tools = v54.detect_ffmpeg_tools()
     worker = v54.CameraWorker()
@@ -139,4 +194,5 @@ def main(argv=None) -> int:
     p.add_argument("--frames", type=int, required=True)
     p.add_argument("--codec", default="FFV1")
     p.add_argument("--placeholders", action="store_true", help="model pypylon >= 26.6 placeholder nodes")
+    p.add_argument("--core", action="store_true", help="route v5.4's pipeline through camrec.core")
     return _child(p.parse_args(argv))

@@ -34,14 +34,41 @@ def test_run_produces_a_joined_verified_recording(v54_run):
     assert all(x["decoded_md5"] == x["md5"] for x in r), "FFV1 is bit-exact"
 
 
+@pytest.fixture(scope="module")
+def core_run(tmp_path_factory):
+    return run_v54(golden.GOLDEN_RIG, seconds=golden.GOLDEN_SECONDS, output_dir=tmp_path_factory.mktemp("core"),
+                   codec=golden.GOLDEN_CODEC, core=True)
+
+
+def test_extracted_core_matches_frozen_golden(core_run):
+    """Phase 1 Task 4: v5.4's camera worker running on camrec.core must reproduce v5.4's output exactly."""
+    assert golden.golden_view(core_run) == json.loads(GOLDEN.read_text(encoding="utf-8"))["rows"]
+    assert (core_run / f"{core_run.name}.mkv").exists()
+
+
 def test_matches_frozen_golden(v54_run):
     """Re-freeze (only on purpose): python -m camrec.testing.legacy.golden tests/unit/golden/v54_ffv1_32x24_30f.json"""
     assert GOLDEN.exists(), "golden file missing"
     assert golden.golden_view(v54_run) == json.loads(GOLDEN.read_text(encoding="utf-8"))["rows"]
 
 
-def test_dropped_frames_are_counted_not_padded(tmp_path):
-    rec = run_v54(rig(drop_frame_ids=[10, 11]), seconds=1.0, output_dir=tmp_path, codec="FFV1")
+def test_core_routing_really_replaces_the_pipeline():
+    import subprocess
+    import sys
+    code = ("from camrec.testing.legacy import v54; from camrec.testing.legacy.runner import route_v54_through_core; "
+            "import camrec.core.encode_service as es, camrec.core.raw_writer as rw, camrec.core.pool as pool; "
+            "n = route_v54_through_core(v54); "
+            "print(n, v54.ChunkEncoder is es.ChunkEncoder, v54.RawChunkWriter is rw.RawChunkWriter, "
+            "v54.FramePool is pool.FramePool, v54.CameraWorker.__module__)")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.split()
+    assert int(out[0]) >= 150, f"only {out[0]} names routed"
+    assert out[1:4] == ["True", "True", "True"]
+    assert out[4] == "camrec.testing.legacy.v54", "the camera worker itself stays v5.4's"
+
+
+@pytest.mark.parametrize("core", [False, True], ids=["v54", "core"])
+def test_dropped_frames_are_counted_not_padded(tmp_path, core):
+    rec = run_v54(rig(drop_frame_ids=[10, 11]), seconds=1.0, output_dir=tmp_path, codec="FFV1", core=core)
     ids = [int(x["frame_id"]) for x in golden.metadata_rows(rec)]
     assert 10 not in ids and 11 not in ids and len(ids) == 30
     events = (rec / "events.csv").read_text(encoding="utf-8")
