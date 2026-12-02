@@ -148,7 +148,7 @@ Per camera recording folder `<subject>_<camera>_<YYYYmmdd_HHMMSS>/` inside `<out
 | File | Required content |
 |---|---|
 | `session.json` | `schema_version`, `app_version`, camera, descriptor, settings, duration, clock mode, encoder binding (`encoder`, `preset`, `crf`, `ffmpeg_version`) |
-| `<rec>_metadata.csv` | v5.4 columns (`session_frame_index`, `chunk`, `encoder`, `encoder_quality`, `decoded_md5`, `frame_id`, `block_id`, `camera_timestamp_ticks`, `frame_time_ns`, `frame_time_utc`, `host_latency_us`, `exposure_us`, `gain_db`, `crc_ok`, `segment`, `raw_md5`) plus `pulse_index`, `line_status` |
+| `<rec>_metadata.csv` | v5.4 columns (`session_frame_index`, `chunk`, `encoder`, `encoder_quality`, `decoded_md5`, `frame_id`, `block_id`, `camera_timestamp_ticks`, `frame_time_ns`, `frame_time_utc`, `host_latency_us`, `exposure_us`, `gain_db`, `crc_ok`, `segment`, `md5`) plus `pulse_index`, `line_status` |
 | `<rec>.mp4` / `<rec>.mkv` | joined video, one per camera |
 | `recording_summary.json` | see below |
 | `events.csv`, `events.jsonl` | `events.jsonl`: one object per line with `time_unix_nano`, `severity_text`, `body`, `attributes.event` |

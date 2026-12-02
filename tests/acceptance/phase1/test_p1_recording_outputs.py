@@ -9,7 +9,7 @@ pytestmark = pytest.mark.phase1
 
 V54_COLUMNS = {"session_frame_index", "chunk", "encoder", "encoder_quality", "decoded_md5", "frame_id",
                "block_id", "camera_timestamp_ticks", "frame_time_ns", "frame_time_utc", "host_latency_us",
-               "exposure_us", "gain_db", "crc_ok", "segment", "raw_md5"}
+               "exposure_us", "gain_db", "crc_ok", "segment", "md5"}
 SUMMARY_KEYS = {"schema_version", "app_version", "camera", "descriptor", "duration", "stop_reason", "frames",
                 "timing", "audits", "joined", "encoder", "ram_pool"}
 
@@ -129,7 +129,7 @@ def test_golden_equivalence_with_v54(controller, testing, make_rig, tmp_path):
     old_rows = metadata_rows(legacy_dir)
     new_rows = metadata_rows(new.path)
     assert len(old_rows) == len(new_rows)
-    for col in ("raw_md5", "frame_id", "camera_timestamp_ticks", "decoded_md5", "exposure_us", "gain_db"):
+    for col in ("md5", "frame_id", "camera_timestamp_ticks", "decoded_md5", "exposure_us", "gain_db"):
         assert [r[col] for r in old_rows] == [r[col] for r in new_rows], col
 
 

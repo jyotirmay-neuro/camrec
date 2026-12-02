@@ -80,7 +80,7 @@ def test_pixel_format_roundtrip(controller, testing, make_rig, fmt, bits, codec)
     assert s["pixel"]["pfnc"] == fmt and s["pixel"]["significant_bits"] == bits
     rows = metadata_rows(res.path)
     if codec == "FFV1" and not fmt.startswith(("Bayer",)):
-        assert all(r["decoded_md5"] == r["raw_md5"] for r in rows), "FFV1 must be bit-exact"
+        assert all(r["decoded_md5"] == r["md5"] for r in rows), "FFV1 must be bit-exact"
     else:
         assert s["verification"]["psnr_peak"] == 2 ** bits - 1
 
