@@ -15,7 +15,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from camrec.drivers import base
-from camrec.testing.device import FakeDevice, RuntimeException, TimeoutException
+from camrec.testing.device import FakeDevice, GenericException, RuntimeException, TimeoutException
 from camrec.testing.rig import ControlChannel, FakeRig
 
 CRASH_EXIT_CODE = 70
@@ -87,10 +87,15 @@ class FakeHandle:
             metadata=meta, tick_hz=tick, trigger=n("TriggerMode") is not None)
 
     # -- configuration
-    def _set(self, name, value):
+    def _set(self, name, value) -> bool:
         node = self._node(name)
-        if node is not None and node.IsWritable():
+        if node is None or not node.IsWritable():
+            return False
+        try:
             node.Value = value
+        except GenericException:
+            return False                # out of range / not an entry: the camera keeps its value (read back)
+        return True
 
     def apply(self, settings: base.ImageSettings) -> base.Applied:
         warnings = []
@@ -124,11 +129,22 @@ class FakeHandle:
             self._set("AcquisitionFrameRate", float(settings.fps))
         self._settings = settings
         v = lambda name: self._node(name).Value  # noqa: E731
-        return base.Applied(values={
+        values = {
             "exposure_us": float(v("ExposureTime")), "gain_db": float(v("Gain")), "fps": float(v("ResultingFrameRate")),
             "binning": (int(v("BinningHorizontal")), int(v("BinningVertical"))),
             "roi": (int(v("OffsetX")), int(v("OffsetY")), int(v("Width")), int(v("Height"))),
-            "pixel_format": str(v("PixelFormat"))}, warnings=warnings)
+            "pixel_format": str(v("PixelFormat"))}
+        if settings.exposure_us is not None                 and abs(values["exposure_us"] - settings.exposure_us) > max(1.0, 0.002 * settings.exposure_us):
+            warnings.append(f"exposure is {values['exposure_us']:.1f} us, not the requested "
+                            f"{settings.exposure_us:.1f} us (outside the camera's range?)")
+        if settings.gain_db is not None and abs(values["gain_db"] - settings.gain_db) > 0.05:
+            warnings.append(f"gain is {values['gain_db']:.2f} dB, not the requested {settings.gain_db:.2f} dB")
+        if settings.fps is not None and values["fps"] < settings.fps - 0.01:
+            warnings.append(f"resulting frame rate {values['fps']:.3f} fps < requested {settings.fps:.3f}")
+        if values["binning"] != tuple(int(b) for b in settings.binning):
+            warnings.append(f"camera kept binning {values['binning'][0]}x{values['binning'][1]} "
+                            f"(asked {settings.binning[0]}x{settings.binning[1]})")
+        return base.Applied(values=values, warnings=warnings)
 
     def lock_fixed(self) -> list[str]:
         wanted = {"ExposureAuto": "Off", "GainAuto": "Off", "BalanceWhiteAuto": "Off", "LUTEnable": False,
@@ -255,6 +271,10 @@ class FakeDriver:
         return base.DeviceInfo(vendor=s.vendor, model=s.model, serial=s.serial, interface=s.interface,
                                firmware=s.firmware, scan_type=s.scan_type, multipart=s.multipart, route=self.route,
                                sdk_version="fake")
+
+    def devices(self) -> list[FakeDevice]:
+        """The rig's fake devices (shared with fakepylon's pylon route)."""
+        return [_device(self.rig, c.serial) for c in self.rig.cameras]
 
     def enumerate(self) -> list[base.DeviceInfo]:
         return [self._info(c.serial) for c in self.rig.cameras if _device(self.rig, c.serial).present()]

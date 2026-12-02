@@ -1,7 +1,10 @@
 """Camera drivers (vendor frontends). See `camrec.drivers.base` for the contract.
 
-`get_driver(vendor, env)` picks the driver for a session: the fake driver whenever a fake rig is configured
-(`CAMREC_FAKE_RIG`), otherwise the vendor's native driver (Basler in Task 7, GenTL/FLIR in Phase 2).
+`get_driver(vendor, env)` picks the driver for a session:
+
+- a fake rig (`CAMREC_FAKE_RIG`): the fake driver; with `CAMREC_FAKE_ROUTE=pylon` Basler cameras go through the
+  real Basler driver over fakepylon instead (same fake devices, faults and control channel);
+- otherwise the vendor's native driver: Basler (pypylon); GenTL/FLIR arrive in Phase 2.
 """
 
 from __future__ import annotations
@@ -11,10 +14,20 @@ from collections.abc import Mapping
 
 from camrec.drivers.base import CameraDriver
 
+FAKE_ROUTE_VAR = "CAMREC_FAKE_ROUTE"
+
 
 def get_driver(vendor: str, env: Mapping[str, str] | None = None) -> CameraDriver:
     env = os.environ if env is None else env
     if env.get("CAMREC_FAKE_RIG"):
         from camrec.drivers.fake import FakeDriver
-        return FakeDriver(env=env)
-    raise NotImplementedError(f"no native driver for vendor {vendor!r} yet (Basler arrives in Phase 1 Task 7)")
+        fake = FakeDriver(env=env)
+        if vendor == "basler" and env.get(FAKE_ROUTE_VAR) == "pylon":
+            from camrec.drivers.basler import BaslerDriver
+            from camrec.testing import fakepylon
+            return BaslerDriver(pylon=fakepylon.bound(fake.devices))
+        return fake
+    if vendor == "basler":
+        from camrec.drivers.basler import BaslerDriver
+        return BaslerDriver()
+    raise NotImplementedError(f"no native driver for vendor {vendor!r} yet (GenTL/FLIR arrive in Phase 2)")

@@ -222,6 +222,8 @@ class Recording:
         self.failed_since_good = 0
         self.last_frame_mono_ns: int | None = None
         self._outage_from_ns: int | None = None
+        self._xport_last: dict[str, int] = {}      # driver transport counters at the last poll (since start())
+        self._xport_t = 0.0
         self._ref_params: tuple[float | None, float | None] | None = None
 
         # duration bookkeeping (camera clock per segment, host clock across outages)
@@ -257,8 +259,11 @@ class Recording:
 
         handle = self.handle = ctl.driver(info.vendor).open(info.serial)
         violations = handle.lock_fixed()
-        for v in violations:
-            log.warning(f"{info.serial}: fixed setting could not be enforced: {v}")
+        if violations:
+            # v5.4: a recording with silently changing brightness is worse than none
+            raise CamrecError(
+                f"camera {info.serial} did not accept fixed settings ({'; '.join(violations)}). Close pylon Viewer "
+                "and any other camera program, unplug/replug the camera, and start again.")
         s = cfg.settings
         b = int(s.get("binning", 1))
         applied = handle.apply(base.ImageSettings(
@@ -519,6 +524,9 @@ class Recording:
             if isinstance(res, base.GrabFailed):
                 self._grab_failed(res)
                 continue
+            if time.monotonic() - self._xport_t >= 1.0:
+                self._xport_t = time.monotonic()
+                self._poll_transport()
             try:
                 self._process(res)
                 consecutive_errors = 0
@@ -532,6 +540,34 @@ class Recording:
             finally:
                 res.release()
         return None
+
+    # driver counter -> (AcqStats field, event or None, log level); v5.4 `_poll_pylon_stats`
+    _XPORT = (("missed", "pylon_missed", "pylon_missed", logging.ERROR),
+              ("failed_buffers", "pylon_failed_buffers", "pylon_failed", logging.ERROR),
+              ("camera_dropped", "cam_reported_drops", None, logging.ERROR),
+              ("link_errors", "usb_link_errors", "usb_link_errors", logging.WARNING),
+              ("phy_errors", "usb_phy_errors", "usb_phy_errors", logging.WARNING))
+
+    def _poll_transport(self) -> None:
+        """Deltas of the driver's loss and link counters (None = the route cannot say) into the stats and events.
+        They cross-check the FrameID/BlockID accounting; they never add to the counted loss themselves."""
+        try:
+            st = self.handle.stats()
+        except Exception:  # noqa: BLE001
+            return
+        for key, field_name, event, level in self._XPORT:
+            v = getattr(st, key, None)
+            if v is None:
+                continue
+            d = int(v) - self._xport_last.get(key, 0)
+            self._xport_last[key] = int(v)
+            if d <= 0:
+                continue
+            with self.stats_lock:
+                setattr(self.stats, field_name, getattr(self.stats, field_name) + d)
+            RL.log(f"xport_{key}", level, f"{self.serial}: driver reports {key.replace('_', ' ')} +{d}", 5)
+            if event is not None and self.rs is not None and self.rs.accepting:
+                self._queue_event(event, key, d)
 
     def _grab_failed(self, res: base.GrabFailed) -> None:
         if res.block_id is not None and (self.last_block_id is None or res.block_id > self.last_block_id):
@@ -728,6 +764,7 @@ class Recording:
                 self.handle.enable_metadata(set(self.metadata))
                 self._removed.clear()
                 self.handle.start(self.buffers_bytes)
+                self._xport_last = {}                    # the driver's counters restart with start()
                 outage = time.monotonic() - t0
                 with self.stats_lock:
                     self.stats.reconnects += 1

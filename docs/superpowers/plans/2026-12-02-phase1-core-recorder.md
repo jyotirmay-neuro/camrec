@@ -258,10 +258,36 @@ when a camera is attached, basler).
 
 **Turns green:** golden equivalence (with the basler driver over fakepylon), conformance suite.
 
-- [ ] Step 1: write `base.py` protocols exactly as plan §5.2 (release semantics, `segment`, `host_ns_at_retrieve`,
+- [x] Step 1: write `base.py` protocols exactly as plan §5.2 (release semantics, `segment`, `host_ns_at_retrieve`,
   `reopen()`, `None` for unsupported fields).
-- [ ] Step 2: conformance tests; Step 3: basler driver = v5.4 pylon code behind the contract; capabilities via
+- [x] Step 2: conformance tests; Step 3: basler driver = v5.4 pylon code behind the contract; capabilities via
   `IsAvailable/IsReadable/IsWritable`. Commit + push.
+
+**Status:** done 2026-12-03.
+- `camrec.drivers.basler`: `BaslerDriver`/`BaslerHandle` = v5.4's pylon code (open, `_apply_settings`, binning
+  reset of the Sensor stage, ROI clamping, `_neutral_processing` + `_verify_fixed_settings` as `lock_fixed`,
+  chunks, grab result handling, stream statistics and camera counters, reconnect by serial) behind the contract.
+  Every feature test is `IsValid/IsReadable/IsWritable` (pypylon >= 26.6 returns `PlaceholderParameter`; pypylon
+  has no `IsAvailable` method, `IsValid` is its equivalent). No `CAMERA_MODEL` filter: every Basler camera is
+  listed. Pixels are pylon's zero-copy buffer until `Frame.release()`, which exits the zero-copy view and releases
+  the grab result. Capabilities list Mono8 only until the pixel-format work (plan §5.3). `tick_reset` is set only
+  when the first timestamp after a reopen is below the last one (a plain reopen keeps the camera clock).
+  `snapshot_config` writes key nodes as JSON, plus a `.pfs` of the full feature set with real pylon.
+- `get_driver`: native Basler driver without a fake rig; with a fake rig and `CAMREC_FAKE_ROUTE=pylon`, Basler
+  cameras go through the Basler driver over `fakepylon.bound(...)`, which shares the fake driver's devices
+  (faults, disconnects, crash). The whole Phase 1 gate also runs on that route.
+- `TransportStats.phy_errors` added (v5.4 counts USB link and PHY errors separately).
+- Controller (v5.4 behaviour restored): a camera that does not accept fixed brightness settings is refused before
+  anything is created; the driver's loss/link counters are polled every second into `pylon_missed`,
+  `pylon_failed`, `usb_link_errors`, `usb_phy_errors` events and `cam_reported_drops` (a cross-check; they never
+  add to counted loss).
+- Fake driver: an out-of-range value is read back with a warning instead of raising (contract).
+- Tests: `tests/unit/drivers/test_conformance.py` runs on the fake driver, the Basler driver over fakepylon, the
+  Basler driver over pylon's own camera emulator (`PYLON_CAMEMU`, real pypylon 26.10), and a real Basler camera
+  when `CAMREC_TEST_HARDWARE=1`. `test_basler_driver.py`: golden v5.4 equivalence through the full recorder and
+  the Basler driver, drops by cause, pylon buffer hand-back, refusal of an unfixable camera.
+- Not done here: `configure_io` (camera I/O, Task 12); real-hardware conformance has not been run (no camera on
+  this machine).
 
 ### Task 8: Camera model library core
 

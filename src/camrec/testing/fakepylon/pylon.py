@@ -35,7 +35,7 @@ from camrec.testing.specs import FakeCameraSpec, FaultPlan
 __all__ = ["CHUNK_NODES", "AccessException", "Gate", "GenericException", "InvalidArgumentException",
            "LogicalErrorException", "Parameter", "PlaceholderParameter", "RuntimeException", "TimeoutException",
            "make_frame", "FakeCamera", "GrabResult", "InstantCamera", "TlFactory", "DeviceInfo",
-           "ConfigurationEventHandler", "configure", "fake_camera"]
+           "ConfigurationEventHandler", "configure", "fake_camera", "grab_result"]
 
 __version__ = "26.8.0+camrec.fake"
 
@@ -131,13 +131,18 @@ class GrabResult:
         return False
 
 
+def grab_result(device: FakeDevice, timeout_ms: int) -> GrabResult:
+    """The next frame of any fake device (fakepylon's own, or one shared with the fake driver)."""
+    raw = device.next_raw(timeout_ms)
+    return GrabResult(raw.array, block_id=raw.block_id, frame_id=raw.frame_id, timestamp=raw.timestamp,
+                      offset_x=raw.offset_x, offset_y=raw.offset_y, chunks=raw.chunks)
+
+
 class FakeCamera(FakeDevice):
     """The shared fake device plus the pylon-shaped grab call."""
 
     def next_result(self, timeout_ms: int) -> GrabResult:
-        raw = self.next_raw(timeout_ms)
-        return GrabResult(raw.array, block_id=raw.block_id, frame_id=raw.frame_id, timestamp=raw.timestamp,
-                          offset_x=raw.offset_x, offset_y=raw.offset_y, chunks=raw.chunks)
+        return grab_result(self, timeout_ms)
 
     def remove(self):
         self.disconnect(None)
@@ -284,7 +289,7 @@ class InstantCamera:
         if not self._grabbing:
             raise RuntimeException("The grab is not running")
         try:
-            return self.fake.next_result(int(timeout_ms))
+            return grab_result(self.fake, int(timeout_ms))
         except TimeoutException:
             if handling == TimeoutHandling_Return:
                 return None

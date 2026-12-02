@@ -165,6 +165,7 @@ class TransportStats:
     resyncs: int | None = None
     camera_dropped: int | None = None
     link_errors: int | None = None
+    phy_errors: int | None = None
 
 
 @dataclass(frozen=True)

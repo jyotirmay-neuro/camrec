@@ -665,6 +665,7 @@ class RawChunkWriter:
 
 EVENT_SEVERITY = {"frame_gap": "ERROR", "grab_failed": "ERROR", "crc_error": "ERROR", "write_failed": "ERROR",
                   "camera_lost": "ERROR", "disk_full": "ERROR", "usb_link_errors": "WARN", "usb_phy_errors": "WARN",
+                  "pylon_missed": "ERROR", "pylon_failed": "ERROR",
                   "ram_buffer_full_wait": "WARN", "param_change": "WARN"}
 
 
