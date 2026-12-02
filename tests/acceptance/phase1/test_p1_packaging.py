@@ -2,10 +2,10 @@
 import json
 import subprocess
 import sys
-import tomllib
 import venv
 
 import pytest
+import tomllib
 
 from helpers import REPO
 

@@ -4,7 +4,6 @@ import json
 
 import pytest
 
-
 pytestmark = pytest.mark.phase1
 
 A2A = "basler/a2A2048-114umBAS"
@@ -131,7 +130,7 @@ def test_editing_a_field_demotes(models, make_rig, tmp_path):
     assert lib.get(d.id).qualification["record"]["level"] == "L1"
 
 
-def test_unknown_model_records_provisionally(controller, testing, make_rig):
+def test_unknown_model_records_provisionally(controller, testing, make_rig, errors):
     cams = [testing.FakeCameraSpec(serial="NEW0001", vendor="basler", model="a2A5328-15umBAS",
                                    width=64, height=48, fps=15.0, pixel_format="Mono8", tick_hz=1e9)]
     rig = make_rig(cameras=cams)
@@ -143,7 +142,7 @@ def test_unknown_model_records_provisionally(controller, testing, make_rig):
     s = cam.wait_finished(timeout=300).summary
     assert s["descriptor"]["level_record"] in {"provisional", "inferred"}
     assert s["joined"]["verified"] is True
-    with pytest.raises(Exception):
+    with pytest.raises(errors.ProfileError):
         cam.configure(roles={"trigger_in": "Line2"})   # no line roles without electrical data
 
 

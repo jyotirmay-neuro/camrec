@@ -56,8 +56,9 @@ def test_recording_folder_contract(controller, make_rig, codec):
 
 
 def test_outputs_validate_against_shipped_schemas(controller, make_rig, camrec):
-    import jsonschema
     from importlib import resources
+
+    import jsonschema
     res = record(controller, make_rig(1))
     schemas = resources.files("camrec").joinpath("resources/schemas")
     for fname, schema_name in [("recording_summary.json", "recording_summary.schema.json"),

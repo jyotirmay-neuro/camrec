@@ -4,7 +4,6 @@ import sys
 
 import pytest
 
-
 pytestmark = pytest.mark.phase1
 
 SERVICES = {"keep_awake", "shutdown_hold", "priority", "child_lifetime", "pause_encoder", "lock_ram",

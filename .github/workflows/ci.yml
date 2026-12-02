@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / py${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04]
+        python: ["3.12"]
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # unit tests compare against the v5.4 baseline commit
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Qt runtime libraries (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 libglib2.0-0
+
+      - name: Create the dev environment (.venv, docs/DEVELOPMENT.md)
+        shell: bash
+        run: |
+          uv venv --python ${{ matrix.python }} .venv
+          if [ "$RUNNER_OS" = "Windows" ]; then echo "PY=.venv/Scripts/python.exe" >> "$GITHUB_ENV"; else echo "PY=.venv/bin/python" >> "$GITHUB_ENV"; fi
+
+      - name: Install camrec (editable) with dev, gui and basler extras
+        shell: bash
+        run: uv pip install --python "$PY" -e ".[dev,gui,basler]"
+
+      - name: Lint
+        shell: bash
+        run: $PY -m ruff check src tests basler_ir_recorder.py
+
+      - name: Unit tests (blocking)
+        shell: bash
+        run: $PY -m pytest tests/unit -q
+
+      - name: Build wheel
+        shell: bash
+        run: $PY -m build --wheel --outdir dist
+
+      # The Phase 1 acceptance gate is expected to be red until Phase 1 Task 17 makes it blocking.
+      - name: Phase 1 acceptance (non-blocking until Task 17)
+        continue-on-error: true
+        shell: bash
+        run: $PY -m pytest tests/acceptance -m "phase1 and not slow" -q --timeout 600 -p no:cacheprovider
