@@ -28,11 +28,16 @@ def start_headless(rig, prof, out):
                             stderr=subprocess.PIPE, text=True, **kw)
 
 
-def wait_for(predicate, timeout=120):
+def wait_for(predicate, timeout=120, proc=None):
+    """Poll predicate; if the recorder process `proc` has already exited, stop at once and fail with its
+    output (a dead recorder can never satisfy the predicate)."""
     t0 = time.monotonic()
     while time.monotonic() - t0 < timeout:
         if predicate():
             return True
+        if proc is not None and proc.poll() is not None:
+            out, err = proc.communicate()
+            raise AssertionError(f"recorder exited with {proc.returncode} before the condition held:\n{out}\n{err}")
         time.sleep(0.25)
     return False
 
@@ -47,7 +52,7 @@ def test_power_cut_then_recover_finds_everything(make_rig, tmp_path, n_cams):
     out = tmp_path / "out"
     serials = [f"FAKE{i:04d}" for i in range(1, n_cams + 1)]
     proc = start_headless(rig, profile(tmp_path, serials), out)
-    assert wait_for(lambda: len(raw_chunks(out)) >= n_cams), "recording never started"
+    assert wait_for(lambda: len(raw_chunks(out)) >= n_cams, proc=proc), "recording never started"
     time.sleep(2)
     proc.kill()                                  # power cut: no clean stop
     proc.wait(30)
@@ -66,7 +71,7 @@ def test_recover_never_touches_a_live_recording(make_rig, tmp_path):
     out = tmp_path / "out"
     proc = start_headless(rig, profile(tmp_path, ["FAKE0001"]), out)
     try:
-        assert wait_for(lambda: raw_chunks(out))
+        assert wait_for(lambda: raw_chunks(out), proc=proc)
         before = {p: p.stat().st_size for p in out.rglob("*") if p.is_file()}
         marker = next(out.rglob(".recording_active"))
         rec = run_cli("recover", out, env=rig.env, timeout=120)
@@ -94,7 +99,7 @@ def test_sigterm_counts_tail_loss_and_stops_cleanly(make_rig, tmp_path):
     rig = make_rig(1, clock="real")
     out = tmp_path / "out"
     proc = start_headless(rig, profile(tmp_path, ["FAKE0001"]), out)
-    assert wait_for(lambda: raw_chunks(out))
+    assert wait_for(lambda: raw_chunks(out), proc=proc)
     time.sleep(2)
     proc.send_signal(signal.SIGTERM)
     proc.wait(120)
@@ -112,7 +117,7 @@ def test_second_headless_instance_cannot_steal_a_camera(make_rig, tmp_path):
     out = tmp_path / "out"
     first = start_headless(rig, profile(tmp_path, ["FAKE0001"]), out)
     try:
-        assert wait_for(lambda: raw_chunks(out))
+        assert wait_for(lambda: raw_chunks(out), proc=first)
         second = run_cli("record", "--profile", profile(tmp_path, ["FAKE0001"]), "--output",
                          tmp_path / "out2", env=rig.env, timeout=60)
         assert second.returncode != 0
