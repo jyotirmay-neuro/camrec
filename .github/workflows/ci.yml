@@ -20,6 +20,9 @@ jobs:
         python: ["3.12"]
     env:
       QT_QPA_PLATFORM: offscreen
+      # uv's own CPython builds bundle Tcl/Tk (v5.4, used by the golden tests, imports tkinter);
+      # never fall back to the runner's system Python, which lacks it on Ubuntu.
+      UV_PYTHON_PREFERENCE: only-managed
     steps:
       - uses: actions/checkout@v4
         with:

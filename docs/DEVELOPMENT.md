@@ -6,17 +6,20 @@ envs, the system Python or the v5.4 portable runtime for camrec work.
 
 ## Create it (once per machine)
 
+Use uv's own (managed) Python, which bundles Tcl/Tk: v5.4, which the golden tests run, imports `tkinter`,
+and Ubuntu's system Python 3.12 does not have it. `--managed-python` makes uv never pick a system Python.
+
 Windows (PowerShell):
 
 ```powershell
-uv venv --python 3.12 .venv
+uv venv --python 3.12 --managed-python .venv
 uv pip install --python .venv\Scripts\python.exe -r requirements-dev.txt
 ```
 
 Linux / macOS:
 
 ```bash
-uv venv --python 3.12 .venv
+uv venv --python 3.12 --managed-python .venv
 uv pip install --python .venv/bin/python -r requirements-dev.txt
 ```
 
