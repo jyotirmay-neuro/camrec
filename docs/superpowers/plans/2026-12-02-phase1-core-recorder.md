@@ -189,9 +189,24 @@ attributes, ConfigurationEventHandler, PlaceholderParameter behaviour), `tests/u
 (validation half), `test_valid_durations_accepted_by_validator`, `test_default_duration_is_five_hours`,
 `test_v54_settings_import`.
 
-- [ ] Unit tests for every validation rule in contract §1 "Profile files" (exit code 2, key named in message).
-- [ ] Schema entries for all ~60 v5.4 tunables with type/unit/range/default/help/scope/advanced.
-- [ ] `camrec settings --list [--json]`. Commit + push.
+- [x] Unit tests for every validation rule in contract §1 "Profile files" (exit code 2, key named in message).
+- [x] Schema entries for all ~60 v5.4 tunables with type/unit/range/default/help/scope/advanced.
+- [x] `camrec settings --list [--json]`. Commit + push.
+
+**Status:** done 2026-12-03. 51 unit tests in `tests/unit/settings/`; the 5 acceptance tests above are green (11
+passes in that file; the other 7 need the Controller and real recording, Task 6).
+- `camrec.settings.schema`: 49 settings, defaults taken from `camrec.core.config`. Every tunable constant there is
+  covered; the rest of the "~60" were file names, sensor geometry and the camera model, which are not settings.
+  `parse_duration`: `free` or `00:00:01`..`24:00:00`.
+- `camrec.settings.profiles`: strict TOML loader/saver (round-trips); errors name the key (`camera[0].duration`,
+  `group[0].sync_device`, `session.mystery`, ...).
+- `camrec.settings.store`: `settings.json` stores only non-defaults; `set(..., pin=True)` keeps an explicit choice.
+- `camrec.settings.legacy.import_v54_settings`: v5.4 file never changed (a copy is kept as
+  `v5.4_recorder_settings.json`); imported values are pinned; `00:00:00` = free run; >24 h = free run + warning;
+  unknown keys kept under `unmapped`.
+- `errors.DurationTooLong` is now a subclass of `ProfileError` (a too-long duration is a profile error naming its key).
+- `camrec record` validates the profile before creating anything (exit 2 with the key on stderr); a valid profile
+  still exits 3 until Task 6.
 
 ### Task 6: Controller, headless record, recover, check, recording lock
 

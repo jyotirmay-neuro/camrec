@@ -18,16 +18,16 @@ class SubjectRequired(CamrecError):
     """A camera was added or started without a subject ID."""
 
 
-class DurationTooLong(CamrecError):
-    """A fixed recording duration above 24:00:00 was requested."""
-
-
 class ExcludedCamera(CamrecError):
     """The camera type is permanently excluded (line-scan, BCON/MIPI/GMSL, Camera Link, 3D/ToF)."""
 
 
 class ProfileError(CamrecError):
     """A profile or configuration value is invalid; the message names the offending key."""
+
+
+class DurationTooLong(ProfileError):
+    """A fixed recording duration above 24:00:00 was requested (a ProfileError: the message names the key)."""
 
 
 class RefusedByPreflight(CamrecError):
