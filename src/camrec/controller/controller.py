@@ -1,0 +1,172 @@
+"""The Controller: the one API both the Qt GUI and the headless CLI drive (plan §5.1).
+
+    ctl = Controller(output_dir=..., env=rig.env)
+    sess = ctl.open_session(vendor="basler")
+    cam = sess.add_camera("FAKE0001", subject_id="m1")
+    cam.configure(duration="00:00:05", codec="FFV1")
+    cam.start(); res = cam.wait_finished(timeout=60)
+    ctl.close()
+
+It owns what v5.4's App owned: the drivers, the one encode service every camera shares, the mixed-encoder
+decision (asked non-modally, once per session) and the start-up recovery scan.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import tempfile
+import threading
+import time
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+from camrec.controller.decisions import Decision, DecisionQueue
+from camrec.controller.encoding import EncodeService
+from camrec.controller.session import Session
+from camrec.core import config as C
+from camrec.core.ffmpeg import detect_ffmpeg_tools
+from camrec.core.log import log
+from camrec.core.util import sanitize_name
+from camrec.drivers import base, get_driver
+from camrec.platform.compat import available_ram_bytes
+
+
+def default_output_dir() -> Path:
+    import platformdirs
+    return Path(platformdirs.user_videos_dir()) / "camrec"
+
+
+NATIVE_VENDORS = ("basler",)
+
+
+def enumerate_devices(env: Mapping[str, str], driver=None) -> list[base.DeviceInfo]:
+    """Every camera the drivers can see: the fake rig's when one is configured, else each native SDK's."""
+    driver = driver or (lambda vendor: get_driver(vendor, env))
+    if env.get("CAMREC_FAKE_RIG"):
+        return driver("fake").enumerate()
+    devices: list[base.DeviceInfo] = []
+    for vendor in NATIVE_VENDORS:
+        try:
+            devices += driver(vendor).enumerate()
+        except (NotImplementedError, ImportError, base.DriverError) as exc:
+            log.info(f"{vendor} driver not available: {exc}")
+    return devices
+
+
+class Controller:
+    def __init__(self, output_dir: Path | str | None = None, env: Mapping[str, str] | None = None,
+                 mixed_ask_timeout_s: float = C.MIXED_ASK_TIMEOUT_S):
+        self.output_dir = Path(output_dir) if output_dir is not None else default_output_dir()
+        self.env: dict[str, str] = {**os.environ, **(env or {})}
+        self.mixed_ask_timeout_s = mixed_ask_timeout_s
+        self.sessions: list[Session] = []
+        self.decisions = DecisionQueue()
+        self.events: list[tuple[float, str, dict]] = []
+        self._drivers: dict[str, base.CameraDriver] = {}
+        self._lock = threading.RLock()
+        self.closed = False
+        self.tools = detect_ffmpeg_tools()
+        self.encoder: EncodeService | None = None
+        if self.tools.get("ffmpeg"):
+            self.encoder = EncodeService(self.tools, pause_fn=self._encoder_should_pause,
+                                         ask_mixed=self._ask_mixed, post_event=self.post_event)
+        else:
+            log.error("ffmpeg not found: recordings cannot be encoded (install imageio-ffmpeg or put ffmpeg on PATH)")
+
+    # ------------------------------------------------------------------ drivers and devices
+
+    def driver(self, vendor: str) -> base.CameraDriver:
+        with self._lock:
+            drv = self._drivers.get(vendor)
+            if drv is None:
+                drv = self._drivers[vendor] = get_driver(vendor, self.env)
+            return drv
+
+    def enumerate(self) -> list[base.DeviceInfo]:
+        """Every camera any driver can see (the fake rig, or the native SDKs)."""
+        return enumerate_devices(self.env, self.driver)
+
+    def camera_lock_path(self, info: base.DeviceInfo) -> Path:
+        """Per-camera lock file, shared by every camrec process of this user on this PC."""
+        scope = self.env.get("CAMREC_FAKE_RIG", "")
+        tag = hashlib.sha1(scope.encode()).hexdigest()[:10] if scope else "hw"
+        return (Path(tempfile.gettempdir()) / "camrec-locks" /
+                f"{tag}-{sanitize_name(info.vendor)}-{sanitize_name(info.serial)}.lock")
+
+    # ------------------------------------------------------------------ sessions
+
+    def open_session(self, vendor: str, **kwargs: Any) -> Session:
+        if self.closed:
+            raise RuntimeError("the controller is closed")
+        sess = Session(self, vendor, **kwargs)
+        with self._lock:
+            self.sessions.append(sess)
+        return sess
+
+    def recordings(self):
+        return [rec for s in self.sessions for rec in s.recordings()]
+
+    @staticmethod
+    def auto_pool_bytes() -> int:
+        avail = available_ram_bytes()
+        if avail is None:
+            return 512 * 1024 * 1024
+        return int(min(C.POOL_AUTO_MAX_BYTES, avail * C.POOL_AUTO_FREE_RAM_FRACTION))
+
+    # ------------------------------------------------------------------ encoder hooks
+
+    def _encoder_should_pause(self) -> bool:
+        return any(rec.encoder_should_pause() for rec in self.recordings() if rec.state == "recording")
+
+    def _session_of(self, root: Path) -> Session | None:
+        for s in self.sessions:
+            if s.owns(root):
+                return s
+        return None
+
+    def _ask_mixed(self, job, exc) -> tuple[str, str]:
+        """The GPU failed on a chunk: ask once per session (non-modal), default to the CPU after a timeout."""
+        sess = self._session_of(job.final_dir)
+        text = (f"The GPU encoder {job.encoder} failed on {job.final_dir.name}/{job.stem}. Encode the rest of the "
+                "affected recordings on the CPU (the joined video is tagged MIXED-ENCODERS), try the GPU again, "
+                "or keep the RAW and decide later?")
+        queue = sess.decisions if sess is not None else self.decisions
+        d = queue.post("mixed_encoders", text, ("cpu", "gpu", "keep"), "cpu")
+        answer = d.wait(self.mixed_ask_timeout_s)
+        return answer, d.answered_by
+
+    def post_decision(self, kind: str, text: str, default: str, choices=None) -> Decision:
+        choices = tuple(choices or (default,))
+        if default not in choices:
+            choices = (default, *choices)
+        return self.decisions.post(kind, text, choices, default)
+
+    def post_event(self, kind: str, **data: Any) -> None:
+        with self._lock:
+            self.events.append((time.time(), kind, data))
+            del self.events[:-1000]
+
+    # ------------------------------------------------------------------ lifetime
+
+    def close(self, timeout: float = 600.0) -> None:
+        """Stop every recording, wait for it to finish, then stop the encoder (unfinished RAW stays for
+        `camrec recover`)."""
+        if self.closed:
+            return
+        self.closed = True
+        deadline = time.monotonic() + timeout
+        for s in self.sessions:
+            s.close(timeout=max(0.0, deadline - time.monotonic()))
+        enc = self.encoder
+        if enc is not None:
+            while enc.pending() and time.monotonic() < deadline:
+                time.sleep(0.2)
+            enc.shutdown(kill=True)
+
+    def __enter__(self) -> Controller:
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()

@@ -1,0 +1,883 @@
+"""One camera in a session (`CameraSession`, the contract's CameraHandle) and one recording of it (`Recording`).
+
+The acquisition side is v5.4's CameraWorker (camrec.testing.legacy.v54) moved behind the driver contract
+(camrec.drivers.base): every guarantee is kept as it was —
+
+- RAW first: every frame is copied into the RAM pool and handed to the RAW writer (camrec.core.raw_writer);
+  when the pool is full the frame waits in the driver's buffers, never dropped by the host;
+- every missing frame is counted from the camera's own FrameID (BlockID says where it was lost), with the
+  camera timestamp as fallback; grab failures are counted separately and never twice;
+- a camera that disappears starts a new segment after reconnecting; the outage is counted as lost frames;
+- encoder settings are fixed for the whole recording so the chunks join by stream copy.
+
+New in camrec (plan §7.4, §7.7):
+
+- a fixed duration stops on the exact frame, by the camera's clock: the last frame recorded is the first whose
+  camera time reaches start + duration (with a host-clock backup while the camera is lost);
+- a free run stops cleanly when free space reaches the disk reserve (`disk_reserve`, not a loss);
+- `.recording_active` is held under an OS lock for the whole recording, and the camera itself under a
+  per-camera lock, so neither recovery nor a second camrec can touch a live recording or steal its camera.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import sys
+import threading
+import time
+import traceback
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+
+from camrec import __version__
+from camrec.controller import descriptor as descriptors
+from camrec.controller.results import RecordingResult, empty_losses, finalize_summary
+from camrec.core import config as C
+from camrec.core.disk import free_bytes
+from camrec.core.encoders import choose_encoder, encoder_args, encoder_label
+from camrec.core.frames import _END, AcqStats, EventItem, FramePacket, SegmentBreak
+from camrec.core.log import LOG_DATEFMT, LOG_FORMAT, RL, log
+from camrec.core.pool import FramePool
+from camrec.core.raw_writer import RawChunkWriter, RecordingSession
+from camrec.core.schemas import stamp
+from camrec.core.speed import saved_speed_table
+from camrec.core.util import atomic_write_json, host_ns, mib, read_json, sanitize_name, unique_dir, utc_iso_ns
+from camrec.drivers import base
+from camrec.errors import CameraInUse, CamrecError, ProfileError, RefusedByPreflight, SubjectRequired
+from camrec.platform import acquire_instance_lock
+from camrec.platform.compat import (
+    THREAD_PRIORITY_HIGHEST,
+    available_ram_bytes,
+    win_lock_memory,
+    win_set_thread_priority,
+)
+from camrec.settings import schema
+
+if TYPE_CHECKING:
+    from camrec.controller.session import Session
+
+POOL_MAX_SECONDS = 120.0        # the RAM pool never holds more than this much video (tiny frames, high fps)
+CAMERA_SETTINGS = ("exposure_us", "gain_db", "fps", "binning", "binning_mode", "roi")
+ENCODER_CHOICES = ("auto", "cpu", "gpu", "fakegpu")
+_KEEP = object()
+
+
+def parse_duration(value: Any) -> timedelta | None:
+    """None/'free' -> free run; 'HH:MM:SS', a timedelta or seconds -> fixed (1 s .. 24 h, else ProfileError)."""
+    if value is None:
+        return None
+    if isinstance(value, timedelta):
+        value = schema.format_duration(value) if value.total_seconds() == int(value.total_seconds()) else value
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        value = schema.format_duration(timedelta(seconds=int(value)))
+    if not isinstance(value, str):
+        raise ProfileError(f"duration: expected 'free', 'HH:MM:SS' or seconds, got {value!r}")
+    return schema.parse_duration(value)
+
+
+@dataclass
+class RecordingConfig:
+    duration: timedelta | None = field(default_factory=lambda: schema.parse_duration(schema.get("duration").default))
+    clock: str = "free-run"
+    codec: str = C.DEFAULT_CODEC
+    encoder: str = C.DEFAULT_ENCODER_CHOICE
+    chunk_minutes: float = C.DEFAULT_CHUNK_MINUTES
+    pixel_format: str = "Mono8"
+    ram_buffer_bytes: int = 0
+    roles: dict[str, str] = field(default_factory=dict)
+    settings: dict[str, Any] = field(default_factory=dict)      # camera-scope overrides
+
+
+class CameraSession:
+    """A camera added to a session: configure, then start/stop recordings of it."""
+
+    def __init__(self, session: Session, info: base.DeviceInfo, subject_id: str):
+        if not (subject_id or "").strip():
+            raise SubjectRequired(f"camera {info.serial}: a subject ID is required")
+        self.session = session
+        self.info = info
+        self.serial = info.serial
+        self.subject_id = subject_id.strip()
+        self.config = RecordingConfig(codec=session.codec, encoder=session.encoder,
+                                      chunk_minutes=session.chunk_minutes,
+                                      ram_buffer_bytes=session.ram_buffer_bytes)
+        self.recordings: list[Recording] = []
+
+    def __repr__(self) -> str:
+        return f"<CameraSession {self.serial} subject={self.subject_id!r} state={self.state}>"
+
+    @property
+    def recording(self) -> Recording | None:
+        return self.recordings[-1] if self.recordings else None
+
+    @property
+    def state(self) -> str:
+        rec = self.recording
+        return "idle" if rec is None else rec.state
+
+    @property
+    def is_recording(self) -> bool:
+        rec = self.recording
+        return rec is not None and rec.state in ("starting", "recording", "stopping")
+
+    def configure(self, duration: Any = _KEEP, clock: str | None = None, codec: str | None = None,
+                  encoder: str | None = None, roles: dict | None = None, pixel_format: str | None = None,
+                  chunk_seconds: float | None = None, ram_buffer_bytes: int | None = None, **settings: Any) -> None:
+        """Set how the next recording is made. Every value is validated here (ProfileError naming the key;
+        DurationTooLong above 24:00:00), so a bad value never reaches a camera."""
+        if self.is_recording:
+            raise CamrecError(f"camera {self.serial}: cannot reconfigure while recording")
+        cfg = replace(self.config, roles=dict(self.config.roles), settings=dict(self.config.settings))
+        if duration is not _KEEP:
+            cfg.duration = parse_duration(duration)
+        if clock is not None:
+            if clock not in ("free-run", "external"):
+                raise ProfileError(f"clock: {clock!r} is not free-run or external")
+            cfg.clock = clock
+        if codec is not None:
+            if codec not in C.CODECS:
+                raise ProfileError(f"codec: {codec!r} is not one of {', '.join(C.CODECS)}")
+            cfg.codec = codec
+        if encoder is not None:
+            if encoder not in ENCODER_CHOICES:
+                raise ProfileError(f"encoder: {encoder!r} is not one of {', '.join(ENCODER_CHOICES)}")
+            cfg.encoder = encoder
+        if roles is not None:
+            cfg.roles = dict(roles)
+        if pixel_format is not None:
+            cfg.pixel_format = pixel_format
+        if chunk_seconds is not None:
+            cfg.chunk_minutes = float(chunk_seconds) / 60.0
+        if ram_buffer_bytes is not None:
+            cfg.ram_buffer_bytes = int(ram_buffer_bytes)
+        for name, value in settings.items():
+            if name not in CAMERA_SETTINGS:
+                raise ProfileError(f"{name}: not a camera setting ({', '.join(CAMERA_SETTINGS)})")
+            cfg.settings[name] = schema.validate(name, value)
+        self.config = cfg
+
+    def start(self, wait_for_trigger_s: float | None = None, start_anyway: bool = False) -> Path:
+        """Open the camera and start recording; returns the recording folder once frames are being written."""
+        if self.is_recording:
+            raise CamrecError(f"camera {self.serial} is already recording")
+        if self.config.clock != "free-run":
+            raise CamrecError(f"camera {self.serial}: clock={self.config.clock!r} arrives with camera I/O "
+                              "(Phase 1 Task 12)")
+        rec = Recording(self, replace(self.config))
+        rec.start()
+        self.recordings.append(rec)
+        return rec.root
+
+    def stop(self, reason: str = "user") -> bool:
+        rec = self.recording
+        return rec.request_stop(reason) if rec is not None else False
+
+    def wait_finished(self, timeout: float | None = None) -> RecordingResult:
+        rec = self.recording
+        if rec is None:
+            raise CamrecError(f"camera {self.serial} has not recorded")
+        return rec.wait(timeout)
+
+
+class Recording:
+    """One recording of one camera: acquisition thread -> RAM pool -> RAW writer -> encode service."""
+
+    def __init__(self, cam: CameraSession, cfg: RecordingConfig):
+        self.cam = cam
+        self.cfg = cfg
+        self.session = cam.session
+        self.controller = cam.session.controller
+        self.env = self.controller.env
+        self.info = cam.info
+        self.serial = cam.serial
+        self.state = "starting"
+        self.root: Path | None = None
+        self.rs: RecordingSession | None = None
+        self.handle = None
+        self.result: RecordingResult | None = None
+        self.error: str | None = None
+        self.stop_reason: str | None = None
+
+        self.record_lock = threading.Lock()
+        self.stop_requested = threading.Event()
+        self.done = threading.Event()
+        self._removed = threading.Event()
+        self._camera_lock = None
+        self._threads: list[threading.Thread] = []
+        self._log_handler: logging.Handler | None = None
+
+        self.stats = AcqStats()
+        self.stats_lock = threading.Lock()
+        self.outage_missing = 0
+        self.received_index = 0
+        self.last_block_id = None
+        self.last_frame_id = None
+        self.last_ts = None
+        self.last_segment = None
+        self.failed_since_good = 0
+        self.last_frame_mono_ns: int | None = None
+        self._outage_from_ns: int | None = None
+        self._ref_params: tuple[float | None, float | None] | None = None
+
+        # duration bookkeeping (camera clock per segment, host clock across outages)
+        self.duration_ns = int(cfg.duration.total_seconds() * 1e9) if cfg.duration is not None else 0
+        self.rec_start_mono_ns: int | None = None
+        self._seg_t0_ticks: int | None = None
+        self._seg_base_ns = 0
+
+    # ------------------------------------------------------------------ setup
+
+    def start(self) -> None:
+        try:
+            self._setup()
+        except BaseException:
+            self._abort_setup()
+            raise
+        self.state = "recording"
+        for target, name in ((self._acquire, "Acq"), (self._monitor, "Monitor"), (self._finisher, "Finish")):
+            t = threading.Thread(target=target, name=f"{name}-{self.serial}", daemon=True)
+            self._threads.append(t)
+            t.start()
+
+    def _setup(self) -> None:
+        ctl, info, cfg = self.controller, self.info, self.cfg
+        encoder_service = ctl.encoder
+        if encoder_service is None:
+            raise CamrecError("recording needs ffmpeg, and it was not found (PATH, or the imageio-ffmpeg package)")
+
+        self._camera_lock = acquire_instance_lock(ctl.camera_lock_path(info))
+        if self._camera_lock is None:
+            raise CameraInUse(f"camera {info.serial} is in use by another camrec instance")
+        self._camera_lock.write_text(f"pid={os.getpid()}\n")
+
+        handle = self.handle = ctl.driver(info.vendor).open(info.serial)
+        violations = handle.lock_fixed()
+        for v in violations:
+            log.warning(f"{info.serial}: fixed setting could not be enforced: {v}")
+        s = cfg.settings
+        b = int(s.get("binning", 1))
+        applied = handle.apply(base.ImageSettings(
+            exposure_us=float(s.get("exposure_us", schema.get("exposure_us").default)),
+            gain_db=float(s.get("gain_db", schema.get("gain_db").default)),
+            fps=float(s["fps"]) if s.get("fps") is not None else None,
+            binning=(b, b), binning_mode=s.get("binning_mode", schema.get("binning_mode").default),
+            roi=tuple(s["roi"]) if s.get("roi") else None, pixel_format=cfg.pixel_format))
+        for w in applied.warnings:
+            log.warning(f"{info.serial}: {w}")
+        if applied.values.get("pixel_format") != "Mono8":
+            raise CamrecError(f"{info.serial}: pixel format {applied.values.get('pixel_format')}; only Mono8 is "
+                              "recorded in Phase 1")
+        self.applied = applied.values
+        _x, _y, self.width, self.height = (int(v) for v in applied.values["roi"])
+        self.fps = float(applied.values.get("fps") or s.get("fps") or C.DEFAULT_FPS)
+        self.period_ns = 1e9 / max(self.fps, 0.1)
+        self._ref_params = (applied.values.get("exposure_us"), applied.values.get("gain_db"))
+        self.metadata = handle.enable_metadata(set(base.MetaField))
+        self.tick_hz = handle.caps.tick_hz if base.MetaField.TIMESTAMP in self.metadata else None
+        self.descriptor = descriptors.resolve(info, handle.caps)
+        handle.on_removed(self._removed.set)
+
+        # RAM pool (v5.4 sizing, capped at POOL_MAX_SECONDS of video)
+        fb = self.width * self.height
+        pool_bytes = cfg.ram_buffer_bytes or ctl.auto_pool_bytes()
+        n = max(C.POOL_MIN_FRAMES, min(int(pool_bytes // fb), int(self.fps * POOL_MAX_SECONDS)))
+        avail = available_ram_bytes()
+        if avail is not None and n * fb + C.RAM_HEADROOM_BYTES > avail:
+            n2 = int((avail - C.RAM_HEADROOM_BYTES) // fb)
+            if n2 < C.POOL_MIN_FRAMES:
+                raise RefusedByPreflight(
+                    f"not enough free RAM for the recording buffer: {mib(avail):,.0f} MiB free, need >= "
+                    f"{mib(C.POOL_MIN_FRAMES * fb + C.RAM_HEADROOM_BYTES):,.0f} MiB")
+            log.warning(f"{info.serial}: RAM buffer reduced to {n2} frames ({mib(n2 * fb):,.0f} MiB): low free RAM.")
+            n = n2
+        pool = FramePool(n, self.height, self.width)
+        locked = win_lock_memory(pool.buffers)
+        total = n * fb
+        self.ram_pool = {"bytes": total, "frames": n, "locked_bytes": locked,
+                         "lock": "locked" if locked >= total else ("partial" if locked else "unlocked")}
+
+        # Encoder settings are fixed for the whole recording (the chunks join by stream copy).
+        choice = cfg.encoder if cfg.encoder in ("auto", "cpu", "gpu") else "auto"
+        enc, preset, crf, why = choose_encoder(cfg.codec, choice, self.width, self.height, self.fps,
+                                               saved_speed_table(), None)
+        self.encoder_binding = {"encoder": enc, "preset": preset, "crf": crf,
+                                "ffmpeg_version": encoder_service.version_line, "choice": cfg.encoder,
+                                "reason": why, "label": encoder_label(cfg.codec, enc, preset, crf)}
+
+        # folders
+        folder = self.session.ensure_folder()
+        stamp_txt = datetime.now().strftime("%Y%m%d_%H%M%S")
+        root = self.root = unique_dir(folder, f"{sanitize_name(self.cam.subject_id)}_{sanitize_name(info.serial)}"
+                                              f"_{stamp_txt}")
+        free = free_bytes(root, self.env)
+        if free < C.DISK_RESERVE_BYTES:
+            raise RefusedByPreflight(f"only {free / 1e9:.1f} GB free on the recording disk; "
+                                     f"{C.DISK_RESERVE_BYTES / 1e9:.1f} GB must stay free")
+
+        camera_info = {"vendor": info.vendor, "model": info.model, "serial": info.serial,
+                       "interface": info.interface, "firmware": info.firmware, "route": info.route,
+                       "sdk_version": info.sdk_version, "timestamp_tick_frequency_hz": self.tick_hz,
+                       "metadata_fields": sorted(m.value for m in self.metadata)}
+        settings = {**{k: v for k, v in applied.values.items()}, "binning_mode": s.get("binning_mode", "Average"),
+                    "chunk_minutes": cfg.chunk_minutes, "subject_id": self.cam.subject_id}
+        rs = self.rs = RecordingSession(root, self.width, self.height, self.fps, cfg.chunk_minutes, 0, pool,
+                                        camera_info, settings, codec=cfg.codec, preset=preset, crf=crf, encoder=enc)
+        rs.staging.mkdir(parents=True, exist_ok=True)
+        marker = acquire_instance_lock(rs.staging / C.ACTIVE_MARKER)
+        if marker is None:          # a brand-new folder: cannot happen unless something is badly wrong
+            raise CamrecError(f"{root}: could not take the recording lock")
+        marker.write_text(f"pid={os.getpid()}\nhost_utc={utc_iso_ns(time.time_ns())}\n")
+        rs.active_lock = marker
+        rs.summary_extra = self._summary_fields
+
+        fh = logging.FileHandler(root / "recording.log", encoding="utf-8")
+        fh.setFormatter(logging.Formatter(LOG_FORMAT, LOG_DATEFMT))
+        log.addHandler(fh)
+        rs.log_handler = self._log_handler = fh
+
+        atomic_write_json(root / "session.json", stamp(self._session_json(camera_info, settings, n)))
+        (root / "camera_model.resolved.toml").write_text(descriptors.to_toml(self.descriptor), encoding="utf-8")
+        try:
+            handle.snapshot_config(root / "camera_config.json")
+        except Exception as exc:  # noqa: BLE001 - a missing snapshot never stops a recording
+            log.warning(f"{info.serial}: camera configuration snapshot failed: {exc}")
+        self.session.register_recording(self)
+
+        writer = RawChunkWriter(rs, encoder_service, self.controller.post_event, self._writer_stop)
+        rs.writer = writer
+        writer.start()
+        encoder_service.attach(root, self._offer_event)
+        self._queue_event("recording_started",
+                          f"{self.width}x{self.height} Mono8 @ {self.fps:g} fps, {cfg.codec} "
+                          f"({self.encoder_binding['label']}), duration "
+                          f"{schema.format_duration(cfg.duration)}")
+        nbuf = int(np.clip(C.PYLON_BUFFER_BYTES // max(1, fb), C.PYLON_BUFFER_MIN, C.PYLON_BUFFER_MAX))
+        self.buffers_bytes = nbuf * fb
+        handle.start(self.buffers_bytes)
+        log.info(f"RECORDING STARTED {info.serial}: {root} | {self.width}x{self.height} @ {self.fps:g} fps | "
+                 f"RAM pool {n} frames ({mib(total):,.0f} MiB, {self.ram_pool['lock']}) | "
+                 f"{self.encoder_binding['label']}")
+
+    def _session_json(self, camera_info: dict, settings: dict, pool_frames: int) -> dict:
+        cfg, fb = self.cfg, self.width * self.height
+        rs = self.rs
+        return {
+            "app_version": __version__,
+            "application": f"camrec {__version__}",
+            "started_utc": utc_iso_ns(rs.start_system_ns),
+            "subject_id": self.cam.subject_id,
+            "session": self.session.folder.name,
+            "camera": camera_info,
+            "descriptor": descriptors.summary_fields(self.descriptor),
+            "settings": settings,
+            "duration": self._duration_dict(),
+            "clock": {"mode": cfg.clock, "roles": cfg.roles},
+            "encoder_binding": {k: self.encoder_binding[k] for k in ("encoder", "preset", "crf", "ffmpeg_version")},
+            "ram_pool": {"bytes": self.ram_pool["bytes"], "lock": self.ram_pool["lock"]},
+            # v5.4's block: recovery and the join read it
+            "recording": {
+                "width": self.width, "height": self.height, "fps": self.fps, "frame_bytes": fb,
+                "raw_rate_MBps": fb * self.fps / 1e6, "chunk_minutes": cfg.chunk_minutes,
+                "frames_per_chunk": rs.frames_per_chunk,
+                "max_duration_s": cfg.duration.total_seconds() if cfg.duration else 0,
+                "ram_pool_frames": pool_frames, "driver_buffers_bytes": None, "fsync_interval_s": C.FSYNC_INTERVAL_S,
+                "codec": cfg.codec, "encoder": self.encoder_binding["encoder"],
+                "gpu": C.is_gpu_encoder(self.encoder_binding["encoder"]), "encoder_choice": cfg.encoder,
+                "encoder_reason": self.encoder_binding["reason"], "preset": self.encoder_binding["preset"],
+                "crf": self.encoder_binding["crf"], "lossless": C.CODECS[cfg.codec]["lossless"],
+                "encoder_args": encoder_args(cfg.codec, self.encoder_binding["preset"], self.encoder_binding["crf"],
+                                             self.width, self.height, self.encoder_binding["encoder"]),
+                "container": C.VIDEO_CONTAINER, "joined_container": C.CODECS[cfg.codec]["joined_ext"].lstrip("."),
+                C.JOIN_MARK: True,
+            },
+            "software": {"python": sys.version, "numpy": np.__version__, "ffmpeg": self.encoder_binding["ffmpeg_version"],
+                         "driver": self.info.route, "sdk": self.info.sdk_version},
+        }
+
+    def _duration_dict(self) -> dict:
+        d = self.cfg.duration
+        return {"mode": "free", "seconds": None} if d is None else {"mode": "fixed", "seconds": int(d.total_seconds())}
+
+    def _abort_setup(self) -> None:
+        self.state = "failed"
+        rs = self.rs
+        if rs is not None and rs.writer is not None:
+            self.request_stop("error")
+        elif rs is not None:
+            if rs.active_lock is not None:
+                rs.active_lock.release()
+            if self._log_handler is not None:
+                log.removeHandler(self._log_handler)
+                self._log_handler.close()
+        if self.handle is not None:
+            try:
+                self.handle.close()
+            except Exception:  # noqa: BLE001
+                pass
+        if self._camera_lock is not None:
+            self._camera_lock.release()
+        self.done.set()
+
+    # ------------------------------------------------------------------ events and stop
+
+    def _queue_event(self, kind: str, detail: str = "", count: int = 1) -> bool:
+        return self._offer_event(EventItem(kind, detail, count))
+
+    def _offer_event(self, ev: EventItem) -> bool:
+        """Into the live writer's queue while it accepts items; False once it no longer does (the caller then
+        appends to the files after the writer has closed them)."""
+        rs = self.rs
+        if rs is None:
+            return False
+        with self.record_lock:
+            if rs.accepting:
+                rs.q.put(ev)
+                return True
+        rs.finished.wait(60.0)
+        return False
+
+    def request_stop(self, reason: str, detail: str = "") -> bool:
+        """Non-blocking. The writer drains everything queued before _END."""
+        rs = self.rs
+        if rs is None:
+            return False
+        with self.record_lock:
+            if not rs.accepting:
+                return False
+            rs.accepting = False
+            self.stop_reason = rs.stop_reason = reason
+            rs.q.put(EventItem("stop_requested", f"{reason}{': ' + detail if detail else ''}"))
+            rs.q.put(EventItem("recording_stopped", reason))
+            rs.q.put(_END)
+        self.stop_requested.set()
+        self.state = "stopping"
+        log.info(f"RECORDING STOP {self.serial} ({reason}{': ' + detail if detail else ''}); RAW writer draining "
+                 f"{rs.pool.used()} buffered frame(s).")
+        return True
+
+    def _writer_stop(self, why: str) -> None:
+        self.request_stop("error", why)
+
+    # ------------------------------------------------------------------ acquisition
+
+    def _acquire(self) -> None:
+        win_set_thread_priority(THREAD_PRIORITY_HIGHEST)
+        try:
+            while not self.stop_requested.is_set():
+                reason = self._grab_until_lost()
+                if reason is None or self.stop_requested.is_set():
+                    break
+                self._acquisition_lost(reason)
+                if not self._reconnect():
+                    break
+        except Exception:
+            self.error = "acquisition thread crashed:\n" + traceback.format_exc()
+            log.critical(f"{self.serial}: {self.error}")
+            self.request_stop("error", "acquisition thread crashed")
+        finally:
+            try:
+                self.handle.stop()
+                self.handle.close()
+            except Exception:  # noqa: BLE001
+                pass
+            if self._camera_lock is not None:
+                self._camera_lock.release()
+
+    def _grab_until_lost(self) -> str | None:
+        stall_ns = int(max(C.NO_FRAME_STALL_S, 5.0 / max(self.fps, 0.1)) * 1e9)
+        start_ns = host_ns()
+        consecutive_errors = 0
+        timeout_s = C.RETRIEVE_TIMEOUT_MS / 1000.0
+        while not self.stop_requested.is_set():
+            if self._removed.is_set():
+                return "camera device removed (disconnect)"
+            try:
+                res = self.handle.retrieve(timeout_s)
+            except base.DeviceLost as exc:
+                return f"camera lost: {exc}"
+            except Exception as exc:  # noqa: BLE001
+                if self.stop_requested.is_set():
+                    return None
+                with self.stats_lock:
+                    self.stats.acquisition_errors += 1
+                RL.log("acq_exc", logging.WARNING, f"{self.serial}: acquisition exception: {exc}", 5)
+                if host_ns() - (self.last_frame_mono_ns or start_ns) > stall_ns:
+                    return f"no frame for > {stall_ns / 1e9:.1f} s after errors: {exc}"
+                time.sleep(0.005)
+                continue
+            if isinstance(res, base.Timeout):
+                with self.stats_lock:
+                    self.stats.timeouts += 1
+                if host_ns() - (self.last_frame_mono_ns or start_ns) > stall_ns:
+                    return f"no frame for > {stall_ns / 1e9:.1f} s (camera stall)"
+                continue
+            if isinstance(res, base.GrabFailed):
+                self._grab_failed(res)
+                continue
+            try:
+                self._process(res)
+                consecutive_errors = 0
+            except Exception as exc:  # noqa: BLE001
+                consecutive_errors += 1
+                with self.stats_lock:
+                    self.stats.acquisition_errors += 1
+                RL.log("proc_exc", logging.ERROR, f"{self.serial}: frame processing error: {exc}", 5)
+                if consecutive_errors >= 30:
+                    return f"30 consecutive frame-processing errors: {exc}"
+            finally:
+                res.release()
+        return None
+
+    def _grab_failed(self, res: base.GrabFailed) -> None:
+        if res.block_id is not None and (self.last_block_id is None or res.block_id > self.last_block_id):
+            self.last_block_id = res.block_id
+        self.failed_since_good += 1          # its FrameID is used up: don't count it twice
+        with self.stats_lock:
+            self.stats.grab_failures += 1
+        RL.log("grab_fail", logging.ERROR, f"{self.serial}: GRAB FAILURE (frame lost): {res.reason}", 2)
+        self._queue_event("grab_failed", res.reason)
+
+    def _process(self, frame: base.Frame) -> None:
+        m = frame.meta
+        system_ns = time.time_ns()
+        mono_ns = host_ns()
+        m.host_ns_at_retrieve = mono_ns
+        if self.last_segment is not None and (m.segment != self.last_segment or m.tick_reset):
+            self.last_block_id = self.last_frame_id = self.last_ts = None
+            self._seg_t0_ticks = None
+        self.last_segment = m.segment
+        if self._outage_from_ns is not None:
+            gap_s = (mono_ns - self._outage_from_ns) / 1e9
+            est = max(0, int(round(gap_s * self.fps)) - 1)
+            self._outage_from_ns = None
+            if est:
+                self.outage_missing += est
+                self._queue_event("frame_gap", f"transport: about {est} frame(s) during a {gap_s:.1f} s "
+                                               "camera outage (estimated from the host clock)", est)
+        self._check_fixed_params(m.exposure_us, m.gain_db)
+        if m.crc_ok is False:
+            with self.stats_lock:
+                self.stats.crc_errors += 1
+            self._queue_event("crc_error", f"block_id={m.block_id}")
+        self._check_continuity(m.block_id, m.frame_id, m.camera_ts_ticks)
+        self.last_frame_mono_ns = mono_ns
+        idx = self.received_index
+        self.received_index += 1
+        if self.rec_start_mono_ns is None:
+            self.rec_start_mono_ns = mono_ns
+
+        arr = frame.pixels
+        if arr.dtype != np.uint8 or arr.ndim != 2:
+            raise RuntimeError(f"unexpected frame buffer {arr.dtype} {arr.shape}; only Mono8 is supported")
+        self._record_frame(arr, m, idx, system_ns, mono_ns)
+        with self.stats_lock:
+            self.stats.acquired += 1
+            self.stats.last_block_id = m.block_id
+        self._check_duration(m.camera_ts_ticks, mono_ns)
+
+    def _record_frame(self, arr: np.ndarray, m: base.FrameMeta, idx: int, system_ns: int, mono_ns: int) -> None:
+        rs = self.rs
+        if not rs.accepting:
+            return
+        bufs = rs.pool.buffers          # stays valid even if the pool is released meanwhile
+        if not bufs:
+            return
+        if arr.shape != rs.shape:
+            RL.log("geom", logging.CRITICAL, f"{self.serial}: frame size changed; stopping the recording.", 5)
+            self.request_stop("error", "frame size changed during recording")
+            return
+        slot = rs.pool.acquire(None)
+        if slot is None:
+            # Disk is behind: hold this frame (the driver buffers take the next ones); any camera-side drop is
+            # then counted from FrameID.
+            RL.log("pool_full", logging.WARNING, f"{self.serial}: RAM buffer FULL: the disk writer is behind.", 5)
+            t0 = time.monotonic()
+            while slot is None:
+                if self.stop_requested.is_set() or not rs.accepting:
+                    return
+                slot = rs.pool.acquire(0.05)
+            waited = time.monotonic() - t0
+            with self.stats_lock:
+                self.stats.pool_waits += 1
+                self.stats.pool_wait_max_s = max(self.stats.pool_wait_max_s, waited)
+            if waited > 0.2:
+                self._queue_event("ram_buffer_full_wait", f"{waited:.2f}s")
+        np.copyto(bufs[slot], arr)
+        ts = m.camera_ts_ticks
+        pkt = FramePacket(
+            slot=slot, array=bufs[slot], received_index=idx, block_id=m.block_id, frame_id=m.frame_id,
+            camera_timestamp_ticks=ts,
+            camera_timestamp_s=(ts / self.tick_hz) if (ts is not None and self.tick_hz) else None,
+            system_time_ns=system_ns, monotonic_ns=mono_ns, exposure_us=m.exposure_us, gain_db=m.gain_db,
+            crc_ok=m.crc_ok, width=m.width, height=m.height, offset_x=m.offset_x, offset_y=m.offset_y,
+            pixel_format="Mono8", pulse_index=None, line_status=m.line_status)
+        with self.record_lock:
+            ok = rs.accepting
+            if ok:
+                rs.q.put(pkt)
+        if not ok:
+            rs.pool.release(slot)
+
+    def _check_duration(self, ts: int | None, mono_ns: int) -> None:
+        """Frame-exact stop: the frame whose camera time reaches start + duration is the last one (a frame
+        covers one period, so N frames cover N periods)."""
+        if not self.duration_ns or not self.rs.accepting:
+            return
+        if ts is not None and self.tick_hz:
+            if self._seg_t0_ticks is None:
+                self._seg_t0_ticks = ts
+                self._seg_base_ns = 0 if mono_ns == self.rec_start_mono_ns else mono_ns - self.rec_start_mono_ns
+            elapsed = self._seg_base_ns + (ts - self._seg_t0_ticks) * (1e9 / self.tick_hz)
+        else:
+            elapsed = mono_ns - self.rec_start_mono_ns
+        if elapsed + self.period_ns >= self.duration_ns - 1.0:      # 1 ns: float rounding only
+            self.request_stop("duration_reached")
+
+    def _check_fixed_params(self, exposure: float | None, gain: float | None) -> None:
+        ref = self._ref_params
+        if ref is None:
+            return
+        changed = []
+        if exposure is not None and ref[0] is not None and abs(exposure - ref[0]) > max(1.0, 0.01 * ref[0]):
+            changed.append(f"exposure {ref[0]:g} -> {exposure:g} us")
+        if gain is not None and ref[1] is not None and abs(gain - ref[1]) > 0.05:
+            changed.append(f"gain {ref[1]:g} -> {gain:g} dB")
+        with self.stats_lock:
+            self.stats.last_exposure_us, self.stats.last_gain_db = exposure, gain
+            if changed:
+                self.stats.param_changes += 1
+        if changed:
+            self._ref_params = (exposure, gain)
+            RL.log("param", logging.ERROR, f"{self.serial}: camera parameters changed: {', '.join(changed)}", 10)
+            self._queue_event("param_change", ", ".join(changed))
+
+    def _check_continuity(self, block_id, frame_id, ts) -> None:
+        """Frames missing between two received frames (v5.4). FrameID is assigned when a frame is acquired,
+        BlockID when it is sent: a FrameID jump with continuous BlockIDs = dropped inside the camera (the PC
+        did not read fast enough); a BlockID jump = lost on the link. Without FrameID, the camera timestamp."""
+        block_gap = 0
+        if block_id is not None and self.last_block_id is not None:
+            block_gap = max(0, block_id - self.last_block_id - 1)
+        period = 1.0 / max(self.fps, 0.1)
+        dt = None
+        if ts is not None and self.last_ts is not None and self.tick_hz:
+            dt = (ts - self.last_ts) / self.tick_hz
+        if frame_id is not None and self.last_frame_id is not None:
+            d = frame_id - self.last_frame_id - 1
+            if d < 0:
+                RL.log("fid_back", logging.WARNING, f"{self.serial}: FrameID went backwards "
+                                                    f"{self.last_frame_id} -> {frame_id} (counter reset)", 5)
+            missing = max(0, d - self.failed_since_good)
+        elif dt is not None:
+            missing = max(0, int(round(dt / period)) - 1 - self.failed_since_good)
+        else:
+            missing = max(0, block_gap - self.failed_since_good)
+        if missing > 0:
+            inside = block_gap == 0
+            with self.stats_lock:
+                self.stats.gaps += missing
+                if inside:
+                    self.stats.camera_drops += missing
+                else:
+                    self.stats.transport_drops += missing
+            where = "camera" if inside else "transport"
+            RL.log("gap", logging.ERROR, f"{self.serial}: FRAMES LOST: {missing} ({where}). FrameID "
+                                         f"{self.last_frame_id}->{frame_id}, BlockID {self.last_block_id}->{block_id}", 1)
+            self._queue_event("frame_gap", f"{where}: FrameID {self.last_frame_id}->{frame_id} "
+                                           f"BlockID {self.last_block_id}->{block_id}", missing)
+        if block_id is not None:
+            self.last_block_id = block_id
+        if frame_id is not None:
+            self.last_frame_id = frame_id
+        if ts is not None:
+            self.last_ts = ts
+        self.failed_since_good = 0
+
+    # ------------------------------------------------------------------ disconnect / reconnect
+
+    def _acquisition_lost(self, reason: str) -> None:
+        with self.stats_lock:
+            self.stats.disconnects += 1
+        log.error(f"{self.serial}: ACQUISITION LOST: {reason}")
+        self._outage_from_ns = self.last_frame_mono_ns or host_ns()
+        with self.record_lock:
+            if self.rs.accepting:
+                self.rs.q.put(SegmentBreak(reason))
+        try:
+            self.handle.stop()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _reconnect(self) -> bool:
+        attempt = 0
+        t0 = time.monotonic()
+        while not self.stop_requested.is_set():
+            attempt += 1
+            try:
+                applied = self.handle.reopen()
+                _x, _y, w, h = (int(v) for v in applied.values["roi"])
+                if (h, w) != self.rs.shape:
+                    log.critical(f"{self.serial}: frame size after reconnect differs; stopping (data kept).")
+                    self.request_stop("camera_lost", "frame size changed after reconnect")
+                    return False
+                self.handle.enable_metadata(set(self.metadata))
+                self._removed.clear()
+                self.handle.start(self.buffers_bytes)
+                outage = time.monotonic() - t0
+                with self.stats_lock:
+                    self.stats.reconnects += 1
+                log.warning(f"{self.serial}: CAMERA RECONNECTED after {outage:.1f} s ({attempt} attempt(s)); "
+                            "recording continues in a new chunk.")
+                self._queue_event("reconnected", f"outage {outage:.1f}s, {attempt} attempt(s)")
+                return True
+            except Exception as exc:  # noqa: BLE001
+                RL.log("reconnect", logging.WARNING, f"{self.serial}: reconnect attempt {attempt} failed: {exc}", 10)
+                if self.stop_requested.wait(C.RECONNECT_INTERVAL_S):
+                    return False
+        return False
+
+    # ------------------------------------------------------------------ monitor and finish
+
+    def _monitor(self) -> None:
+        """Host-clock backup for a fixed duration (e.g. while the camera is lost) and the disk-reserve stop."""
+        next_disk = 0.0
+        while not self.stop_requested.wait(0.2):
+            now = time.monotonic()
+            if self.duration_ns and self.rec_start_mono_ns is not None:
+                grace = max(2e9, 10 * self.period_ns)
+                if host_ns() - self.rec_start_mono_ns >= self.duration_ns + grace:
+                    self.request_stop("duration_reached", "host clock (camera not delivering frames)")
+                    break
+            if now >= next_disk:
+                next_disk = now + 1.0
+                try:
+                    free = free_bytes(self.root, self.env)
+                except OSError:
+                    continue
+                if free < C.DISK_RESERVE_BYTES:
+                    log.critical(f"{self.serial}: free disk space {free / 1e9:.2f} GB reached the reserve "
+                                 f"({C.DISK_RESERVE_BYTES / 1e9:.1f} GB); stopping cleanly.")
+                    self.request_stop("disk_reserve", f"{free} bytes free")
+                    break
+
+    def _finisher(self) -> None:
+        rs = self.rs
+        enc = self.controller.encoder
+        try:
+            self.stop_requested.wait()
+            rs.finished.wait()
+            self.state = "encoding"
+            while True:
+                summary = read_json(self.root / "recording_summary.json") or {}
+                if (summary.get("joined") or {}).get("verified"):
+                    break
+                if not enc.busy_with(self.root):
+                    time.sleep(0.5)          # a join may be submitted right after the last chunk
+                    if not enc.busy_with(self.root):
+                        break
+                time.sleep(0.2)
+            summary = finalize_summary(self.root) or {}
+            if not (summary.get("joined") or {}).get("verified"):
+                log.error(f"{self.serial}: {self.root.name} was not joined/verified; the verified chunks and any "
+                          "RAW are kept (run `camrec recover`).")
+        except Exception:  # noqa: BLE001
+            self.error = traceback.format_exc()
+            log.critical(f"{self.serial}: finishing the recording failed:\n{self.error}")
+            summary = read_json(self.root / "recording_summary.json") or {}
+        finally:
+            enc.detach(self.root)
+            if self._log_handler is not None:
+                log.removeHandler(self._log_handler)
+        reason = summary.get("stop_reason") or self.stop_reason or "error"
+        self.result = RecordingResult(path=self.root, summary=summary, stop_reason=reason)
+        self.state = "finished"
+        self.session.recording_finished(self)
+        self.done.set()
+
+    def wait(self, timeout: float | None = None) -> RecordingResult:
+        if not self.done.wait(timeout):
+            raise TimeoutError(f"camera {self.serial}: recording not finished within {timeout} s")
+        if self.result is None:
+            raise CamrecError(f"camera {self.serial}: the recording failed to start: {self.error}")
+        return self.result
+
+    def encoder_should_pause(self) -> bool:
+        """v5.4 hysteresis on the RAM pool: the encoder steps aside while the RAW writer is behind."""
+        rs = self.rs
+        if rs is None or rs.finished.is_set():
+            return False
+        if rs.writer_state != "ok":
+            return True
+        f = rs.pool.fill_fraction()
+        paused = getattr(self, "_enc_paused", False)
+        if paused and f <= C.ENCODER_RESUME_POOL_FRACTION:
+            paused = False
+        elif not paused and f >= C.ENCODER_SUSPEND_POOL_FRACTION:
+            paused = True
+        self._enc_paused = paused
+        return paused
+
+    # ------------------------------------------------------------------ summary
+
+    def _summary_fields(self, summary: dict) -> dict:
+        """The Controller's part of recording_summary.json, merged in by the writer when it finishes."""
+        with self.stats_lock:
+            st = AcqStats(**self.stats.__dict__)
+        losses = empty_losses()
+        losses["camera"] = st.camera_drops
+        losses["transport"] = st.transport_drops + st.grab_failures + self.outage_missing
+        losses["disk_full"] = int(summary.get("frames_lost_unwritable") or 0)
+        m = self.metadata
+        ran, not_run = [], {}
+        if base.MetaField.FRAME_ID in m:
+            ran.append("frame_id_continuity")
+        elif base.MetaField.TIMESTAMP in m:
+            ran.append("timestamp_continuity")
+            not_run["frame_id_continuity"] = "the camera sends no FrameID"
+        else:
+            not_run["frame_id_continuity"] = "the camera sends neither FrameID nor a timestamp"
+        if base.MetaField.TIMESTAMP in m:
+            ran.append("camera_timestamp")
+        else:
+            not_run["camera_timestamp"] = "the camera sends no timestamp"
+        if base.MetaField.CRC in m:
+            ran.append("payload_crc")
+        else:
+            not_run["payload_crc"] = "the camera sends no CRC"
+        if base.MetaField.EXPOSURE in m or base.MetaField.GAIN in m:
+            ran.append("fixed_exposure_gain")
+        else:
+            not_run["fixed_exposure_gain"] = "the camera sends no exposure/gain chunks"
+        not_run["camera_trigger_counter"] = "free-run recording (no trigger input)"
+        not_run["counter_value_chunk"] = "free-run recording (no trigger counter)"
+        eb = self.encoder_binding
+        return {
+            "app_version": __version__,
+            "camera": {"vendor": self.info.vendor, "model": self.info.model, "serial": self.info.serial},
+            "subject_id": self.cam.subject_id,
+            "descriptor": descriptors.summary_fields(self.descriptor),
+            "duration": self._duration_dict(),
+            "stop_reason": self.stop_reason or "error",
+            "frames": {"recorded": int(summary.get("frames_recorded") or 0), "missing": sum(losses.values()),
+                       "lost_by_cause": losses},
+            "timing": {"nominal_fps": self.fps, "measured_fps": None, "cfr_ok": False},
+            "audits": {"ran": ran, "not_run": not_run},
+            "joined": {"path": None, "verified": False, "mixed_encoders": False},
+            "encoder": {"name": eb["encoder"], "preset": eb["preset"], "crf": eb["crf"],
+                        "ffmpeg_version": eb["ffmpeg_version"]},
+            "ram_pool": {"bytes": self.ram_pool["bytes"], "lock": self.ram_pool["lock"]},
+            "acquisition": {k: v for k, v in st.__dict__.items()},
+            "outage_frames_estimated": self.outage_missing,
+        }
+
+    def snapshot(self) -> dict[str, Any]:
+        with self.stats_lock:
+            st = dict(self.stats.__dict__)
+        rec = self.rs.snapshot().__dict__ if self.rs is not None else {}
+        return {"serial": self.serial, "state": self.state, "root": str(self.root) if self.root else None,
+                "acquisition": st, "writer": dict(rec)}

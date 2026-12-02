@@ -218,11 +218,38 @@ CLI wiring for `record`, `recover`, `check`, `timing-report`, `self-check` (basi
 `test_subject_id_required`, `test_session_group_file_and_recursive_layout`, plus everything from T4 that needed
 a running recorder.
 
-- [ ] Move session lifecycle, encoder ownership, recovery scan and the mixed-encoder decision policy out of v5.4
+- [x] Move session lifecycle, encoder ownership, recovery scan and the mixed-encoder decision policy out of v5.4
   `App` into the Controller; decision queue is non-modal (`Session.decisions`).
-- [ ] `.recording_active` held under an OS lock for the whole recording; every recovery path tries a
+- [x] `.recording_active` held under an OS lock for the whole recording; every recovery path tries a
   non-blocking lock first (plan §7.4).
-- [ ] Recursive discovery (depth ≤ 3), `session_group.json`. Commit + push.
+- [x] Recursive discovery (depth ≤ 3), `session_group.json`. Commit + push.
+
+**Status:** done 2026-12-03.
+- `camrec.controller`: `Controller` (drivers, one shared `EncodeService`, mixed-encoder question routed to
+  `Session.decisions`, default CPU after `MIXED_ASK_TIMEOUT_S`), `Session` (vendor lock, exclusions,
+  `available_cameras`, lazy session folder, `session_group.json`, session `events.jsonl`), `CameraSession`
+  (= contract `CameraHandle`) and `Recording`: v5.4's CameraWorker acquisition loop moved behind the driver
+  contract (FrameID/BlockID loss accounting, grab failures, fixed-parameter check, reconnect into a new segment
+  with the outage counted as transport loss). Fixed durations stop on the exact frame by camera time (host-clock
+  backup 2 s later); free runs stop cleanly at the disk reserve. `results.finalize_summary` writes the contract
+  summary after the join (also for recordings recovered after a crash: stop_reason `error`, losses counted as
+  transport with the cause marked unknown). `recovery`: discovery, live/stale marker handling, `recover()`.
+- `camrec.platform.acquire_instance_lock` (msvcrt / flock): `.recording_active` is locked for the whole recording
+  (released by the writer just before it removes the marker); a per-camera lock in `%TEMP%/camrec-locks` makes a
+  second camrec fail with "camera ... is in use".
+- CLI: `record` (SIGINT = user stop, SIGTERM/SIGBREAK = shutdown, `--json` lines), `recover`, `check`
+  (COMPLETE/TIMING/SYNCED, schema validation, v5.4 folders), `timing-report` (recursive), `self-check` (basic:
+  Python, ffmpeg FFV1 round trip, cameras, RAM, disk; services from Task 14).
+- Core hooks (golden-neutral): `RecordingSession.active_lock` and `.summary_extra`.
+- Fake rig fixed to match the acceptance spec (separate commit edc6b56): `clock_ppm` is a frame-clock error
+  (measured rate fps·(1+ppm)), and timestamps are exact per frame (were rounded per period: 100 ns short after
+  10 s). Golden re-frozen; only `camera_timestamp_ticks` changed.
+- Deferred on purpose: `[[group]]` profiles and `create_group` say "Tasks 12-13"; `preflight` raises until Task 11;
+  the descriptor is a driver-derived placeholder marked `provisional` until Task 8; encoder `fakegpu` and the
+  per-camera fallback invariants are Task 10 (it is recorded as `auto` for now); `rotate_every` warns (Task 10);
+  each `recording.log` receives every camera's log lines while several record (per-camera filtering in Task 10).
+- Camera-scope defaults headless: exposure/gain from the schema (v5.4 values); fps, binning and ROI stay at the
+  camera's own values unless the profile sets them (v5.4's GUI default of binning 2 becomes the GUI's choice).
 
 ### Task 7: Driver contract and Basler driver
 

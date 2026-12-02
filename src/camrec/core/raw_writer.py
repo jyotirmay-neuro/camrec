@@ -91,6 +91,11 @@ class RecordingSession:
         self.log_handler = None
         self.stats = RecStats()
         self.stats_lock = threading.Lock()
+        # camrec (Task 6): the OS lock held on raw_staging/.recording_active for the whole recording
+        # (released just before the marker is removed), and a callable(summary) -> dict whose keys the
+        # writer merges into recording_summary.json (the Controller's contract fields).
+        self.active_lock = None
+        self.summary_extra = None
 
     def snapshot(self) -> RecStats:
         with self.stats_lock:
@@ -239,6 +244,12 @@ class RawChunkWriter:
             "timestamp_tick_frequency_hz": s.timestamp_frequency,
             "clock_anchors": [s.anchors[k] for k in sorted(s.anchors)],
         }
+        if s.summary_extra is not None:
+            try:
+                summary.update(s.summary_extra(summary))
+            except Exception:
+                log.error("Could not add the Controller's fields to recording_summary.json:\n"
+                          + traceback.format_exc())
         try:
             atomic_write_json(s.root / "recording_summary.json", stamp(summary))
         except Exception as exc:
@@ -250,6 +261,11 @@ class RawChunkWriter:
                 fh.flush()
                 os.fsync(fh.fileno())
                 fh.close()
+            except Exception:
+                pass
+        if s.active_lock is not None:
+            try:
+                s.active_lock.release()      # an open, locked file cannot be deleted on Windows
             except Exception:
                 pass
         try:

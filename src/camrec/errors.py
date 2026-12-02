@@ -18,6 +18,10 @@ class SubjectRequired(CamrecError):
     """A camera was added or started without a subject ID."""
 
 
+class CameraInUse(CamrecError):
+    """The camera is already open in another camrec instance (or another recording of this one)."""
+
+
 class ExcludedCamera(CamrecError):
     """The camera type is permanently excluded (line-scan, BCON/MIPI/GMSL, Camera Link, 3D/ToF)."""
 
