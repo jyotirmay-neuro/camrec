@@ -57,7 +57,7 @@ if (-not $AppOnly) {
 
 Write-Host "== app + launchers"
 Copy-Item (Join-Path $src "basler_ir_recorder.py") (Join-Path $Out "app") -Force
-Copy-Item (Join-Path $src "README.md") (Join-Path $Out "app") -Force
+Copy-Item (Join-Path $src "docs\user_guide_v5.4.md") (Join-Path $Out "app\README.md") -Force
 Copy-Item (Join-Path $src "portable\make_shortcut.ps1") (Join-Path $Out "runtime") -Force
 foreach ($f in "START Basler Recorder.bat", "CHECK this PC.bat", "Create desktop shortcut.bat", "HOW TO USE.txt") {
     Copy-Item (Join-Path $src "portable\$f") $Out -Force
