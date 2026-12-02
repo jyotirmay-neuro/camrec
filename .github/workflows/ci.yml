@@ -1,18 +1,27 @@
 name: CI
 
+# Kept small on purpose (Actions minutes): docs-only changes do not run CI, a newer push cancels the run in
+# progress on the same branch, and the long acceptance gate runs only on pull requests and by hand.
 on:
   push:
     branches: [main]
+    paths-ignore: ["docs/**", "**/*.md", "LICENSE", "portable/**/*.txt"]
   pull_request:
+    paths-ignore: ["docs/**", "**/*.md", "LICENSE", "portable/**/*.txt"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: ${{ matrix.os }} / py${{ matrix.python }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -57,7 +66,8 @@ jobs:
         run: $PY -m build --wheel --outdir dist
 
       # The Phase 1 acceptance gate is expected to be red until Phase 1 Task 17 makes it blocking.
-      - name: Phase 1 acceptance (non-blocking until Task 17)
+      - name: Phase 1 acceptance (non-blocking until Task 17; pull requests and manual runs only)
+        if: github.event_name != 'push'
         continue-on-error: true
         shell: bash
         run: $PY -m pytest tests/acceptance -m "phase1 and not slow" -q --timeout 600 -p no:cacheprovider
