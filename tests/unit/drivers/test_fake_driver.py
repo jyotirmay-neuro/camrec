@@ -81,7 +81,7 @@ def test_virtual_clock_is_fast_and_camera_timed(tmp_path):
     frames = grab(h, 300)
     assert time.monotonic() - t0 < 5.0, "virtual clock must not pace at 30 fps"
     ts = [m.camera_ts_ticks for m, _ in frames]
-    assert (ts[-1] - ts[0]) == round(1e9 / 30.0) * 299
+    assert (ts[-1] - ts[0]) == round(1e9 / 30.0 * 299)      # exact camera time, rounded once
     assert [m.frame_id for m, _ in frames] == list(range(300))
     assert all(m.segment == 0 and m.tick_hz == 1e9 for m, _ in frames)
 
@@ -96,7 +96,7 @@ def test_real_clock_paces_frames(tmp_path):
 def test_clock_ppm(tmp_path):
     _, h = open_started(rig_with(tmp_path, clock_ppm=50.0))
     a, b = grab(h, 2)
-    assert b[0].camera_ts_ticks - a[0].camera_ts_ticks == round(1e9 / 30.0 * (1 + 50e-6))
+    assert b[0].camera_ts_ticks - a[0].camera_ts_ticks == round(1e9 / (30.0 * (1 + 50e-6)))
 
 
 def test_metadata_is_none_when_not_enabled(tmp_path):

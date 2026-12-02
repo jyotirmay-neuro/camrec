@@ -2,7 +2,8 @@
 fake driver (camrec's own CameraDriver contract), so both see exactly the same camera.
 
 Behaviour modelled on purpose:
-- frames are a pure function of (seed, frame_id); timestamps advance by tick_hz/fps·(1 + clock_ppm·1e-6);
+- frames are a pure function of (seed, frame_id); frames come at fps·(1 + clock_ppm·1e-6) per true second and timestamps
+  count true time (tick_hz per second), so the camera's own clock error shows up in the measured rate;
 - frames dropped inside the camera skip FrameID while BlockID (transfer counter) stays continuous;
 - a host stall longer than the camera buffer drops the *newest* frames (the camera keeps the oldest);
 - a disconnect removes the device; after a reconnect the counters (FrameID, BlockID, ticks) restart;
@@ -361,6 +362,11 @@ class FakeDevice:
             return float(self.nodes["AcquisitionFrameRate"].Value)
         return float(self.spec.fps)
 
+    def true_fps(self) -> float:
+        """Frames per true second: the camera's frame clock is off by clock_ppm (a fast crystal makes more
+        frames); the timestamp counter counts true time, so the recorder measures this rate."""
+        return self.fps() * (1 + self.spec.clock_ppm * 1e-6)
+
     def chunk_selectors(self) -> list[str]:
         n = self.nodes.get("ChunkSelector")
         return n.Symbolics if n is not None else []
@@ -433,8 +439,9 @@ class FakeDevice:
                 self.nodes["BsliTransferDroppedBlockCount"]._value += 1
             fid = self._next_frame_id
             self._next_frame_id += 1
-            period_ticks = round(self.spec.tick_hz / self.fps() * (1 + self.spec.clock_ppm * 1e-6))
-            ts = self._t0 + fid * period_ticks
+            # Exact camera time of this frame, rounded once (a per-frame rounded period would add up to a
+            # visible error over hours: 1/3 ns per frame at 30 fps and 1 GHz ticks).
+            ts = self._t0 + round(fid * self.spec.tick_hz / self.true_fps())
             w, h = int(self.nodes["Width"].Value), int(self.nodes["Height"].Value)
             ox, oy = int(self.nodes["OffsetX"].Value), int(self.nodes["OffsetY"].Value)
             full = make_frame(self.spec.seed, fid, self.height_max(), self.width_max())
@@ -455,6 +462,6 @@ class FakeDevice:
         if self.clock == "real":
             now = time.monotonic()
             if self._t_last is not None:
-                time.sleep(max(0.0, self._t_last + 1.0 / self.fps() - now))
+                time.sleep(max(0.0, self._t_last + 1.0 / self.true_fps() - now))
             self._t_last = time.monotonic()
         return RawFrame(arr, fid, block, ts, ox, oy, chunks, reset)

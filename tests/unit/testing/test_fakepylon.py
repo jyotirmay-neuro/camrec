@@ -99,8 +99,8 @@ def test_frames_and_chunks(pylon):
     frames = _grab(pylon, cam, 5)
     assert [f[0] for f in frames] == [0, 1, 2, 3, 4]
     assert [f[1] for f in frames] == [0, 1, 2, 3, 4]
-    period = round(1e9 / 30.0)
-    assert all(b[2] - a[2] == period for a, b in zip(frames, frames[1:], strict=False))
+    t0 = frames[0][2]
+    assert [f[2] - t0 for f in frames] == [round(i * 1e9 / 30.0) for i in range(5)], "exact times, rounded once"
     assert frames[0][4] == (24, 32)
     assert len({f[3] for f in frames}) == 5, "frames differ"
 
@@ -153,7 +153,7 @@ def test_clock_ppm_scales_ticks():
         enable_chunks(cam)
         cam.StartGrabbing(p.GrabStrategy_OneByOne)
         f = _grab(p, cam, 2)
-    assert f[1][2] - f[0][2] == round(1e9 / 30.0 * (1 + 100e-6))
+    assert f[1][2] - f[0][2] == round(1e9 / (30.0 * (1 + 100e-6)))
 
 
 def test_stream_statistics_node_map(pylon):

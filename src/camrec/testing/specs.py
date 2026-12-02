@@ -20,7 +20,7 @@ class FakeCameraSpec:
     fps: float = 30.0
     pixel_format: str = "Mono8"
     tick_hz: float = 1e9            # camera timestamp ticks per second
-    clock_ppm: float = 0.0          # crystal error: ticks run (1 + ppm·1e-6) fast
+    clock_ppm: float = 0.0          # frame-clock error: fps·(1 + ppm·1e-6) frames per true second
     firmware: str = "1.0"
     scan_type: str = "areascan"
     interface: str = "usb3"
