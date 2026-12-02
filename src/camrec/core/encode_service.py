@@ -44,6 +44,7 @@ from camrec.core.frames import EncStats, est_ratio
 from camrec.core.jobs import ChunkJob, JoinJob
 from camrec.core.log import RL, log
 from camrec.core.recovery import chunk_stems, join_precheck, joined_path, load_csv_md5s, parse_framemd5
+from camrec.core.schemas import stamp
 from camrec.core.speed import saved_speed_table
 from camrec.core.timing import (
     TIMEBASE_HZ,
@@ -67,6 +68,12 @@ from camrec.platform.compat import (
 
 class _EncoderShutdown(Exception):
     pass
+
+
+def job_key(path) -> str:
+    """Identity of a file for de-duplicating jobs. v5.4 lower-cased paths, which on Linux would merge two
+    recordings whose folders differ only in case (e.g. Cam1 / cam1); normcase follows the OS's own rule."""
+    return os.path.normcase(str(Path(path).resolve()))
 
 
 class ChunkEncoder:
@@ -110,10 +117,10 @@ class ChunkEncoder:
     @staticmethod
     def _key(p) -> str:
         if isinstance(p, JoinJob):
-            return "join:" + str(Path(p.root).resolve()).lower()
+            return "join:" + job_key(p.root)
         if isinstance(p, ChunkJob):
             p = p.raw_path
-        return str(Path(p).resolve()).lower()
+        return job_key(p)
 
     def submit(self, job: ChunkJob) -> bool:
         key = self._key(job)
@@ -520,7 +527,7 @@ class ChunkEncoder:
             "verified_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "attempt": job.attempt,
         }
-        atomic_write_json(final_info, info)
+        atomic_write_json(final_info, stamp(info))
         if staging_csv.exists() and staging_csv != final_csv:
             os.replace(staging_csv, final_csv)
 
@@ -980,7 +987,7 @@ class ChunkEncoder:
             joined["warning_file"] = MIXED_WARNING_FILE
             self._write_mixed_warning(root, joined, fallback)
         summary["joined"] = joined
-        atomic_write_json(root / "recording_summary.json", summary)
+        atomic_write_json(root / "recording_summary.json", stamp(summary))
         self._join_cleanup(root, joined)
         try:
             if ff_log.exists() and not re.search(rb"\n[^#]", b"\n" + ff_log.read_bytes()):
@@ -1035,7 +1042,7 @@ class ChunkEncoder:
             ts_path = root / f"{root.name}_timestamps_v2.txt"
             n = write_timestamps_v2(ts_path, tab)
             res["timestamps_v2_file"] = ts_path.name if n else None
-            atomic_write_json(root / "timing_report.json", res)
+            atomic_write_json(root / "timing_report.json", stamp(res))
             (root / "timing_report.txt").write_text(timing_report_text(root, res), encoding="utf-8")
             if n and not res.get("cfr_ok", True):
                 (root / REAL_TIMESTAMPS_FILE).write_text(real_timestamps_readme(root, res), encoding="utf-8")

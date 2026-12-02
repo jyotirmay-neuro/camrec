@@ -1,0 +1,58 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://github.com/jyotirmay-neuro/camrec/schemas/1.0/session_group.schema.json",
+ "title": "camrec session_group.json (a multi-camera session)",
+ "type": "object",
+ "required": [
+  "schema_version",
+  "app_version",
+  "vendor",
+  "cameras",
+  "capacity"
+ ],
+ "properties": {
+  "schema_version": {
+   "type": "string",
+   "pattern": "^\\d+\\.\\d+$",
+   "description": "SemVer major.minor; major = breaking"
+  },
+  "app_version": {
+   "type": "string"
+  },
+  "vendor": {
+   "type": "string"
+  },
+  "cameras": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": [
+     "serial",
+     "model",
+     "folder"
+    ]
+   }
+  },
+  "groups": {
+   "type": "array",
+   "items": {
+    "type": "object"
+   }
+  },
+  "capacity": {
+   "type": "object",
+   "required": [
+    "overridden",
+    "verdicts"
+   ],
+   "properties": {
+    "overridden": {
+     "type": "boolean"
+    },
+    "verdicts": {
+     "type": "array"
+    }
+   }
+  }
+ }
+}

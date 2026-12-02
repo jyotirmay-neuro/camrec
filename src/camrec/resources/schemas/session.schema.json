@@ -1,0 +1,50 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://github.com/jyotirmay-neuro/camrec/schemas/1.0/session.schema.json",
+ "title": "camrec session.json (settings at the start of one camera recording)",
+ "type": "object",
+ "required": [
+  "schema_version",
+  "app_version",
+  "camera",
+  "descriptor",
+  "settings",
+  "duration",
+  "clock",
+  "encoder_binding"
+ ],
+ "properties": {
+  "schema_version": {
+   "type": "string",
+   "pattern": "^\\d+\\.\\d+$",
+   "description": "SemVer major.minor; major = breaking"
+  },
+  "app_version": {
+   "type": "string"
+  },
+  "camera": {
+   "type": "object"
+  },
+  "descriptor": {
+   "type": "object"
+  },
+  "settings": {
+   "type": "object"
+  },
+  "duration": {
+   "type": "object"
+  },
+  "clock": {
+   "type": "object"
+  },
+  "encoder_binding": {
+   "type": "object",
+   "required": [
+    "encoder",
+    "preset",
+    "crf",
+    "ffmpeg_version"
+   ]
+  }
+ }
+}

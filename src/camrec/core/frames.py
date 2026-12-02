@@ -34,6 +34,8 @@ class FramePacket:
     offset_x: int
     offset_y: int
     pixel_format: str
+    pulse_index: int | None = None       # camrec: trigger pulse that made this frame (plan §6.5)
+    line_status: int | None = None       # camrec: camera-latched I/O line bits (LineStatusAll)
 
 
 @dataclass(slots=True)

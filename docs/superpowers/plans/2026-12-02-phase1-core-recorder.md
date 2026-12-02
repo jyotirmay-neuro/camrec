@@ -160,14 +160,26 @@ attributes, ConfigurationEventHandler, PlaceholderParameter behaviour), `tests/u
 `test_events_jsonl_structure`, `test_check_*`, `test_timing_report`, `test_camera_clock_drift_corrected`,
 `test_path_keys_respect_case_sensitivity`.
 
-- [ ] **Step 1:** Move code function-by-function from v5.4 with its unit tests; after each move re-run the
+- [x] **Step 1:** Move code function-by-function from v5.4 with its unit tests; after each move re-run the
   T2 golden suite (must stay identical).
-- [ ] **Step 2:** Add `schema_version` to every JSON written; legacy adapter reads files without it as `0.x`.
-- [ ] **Step 3:** `events.jsonl` writer (keys per contract §4) next to `events.csv`.
-- [ ] **Step 4:** ffmpeg latent fixes (plan §9.4): version-aware `-fps_mode`, `-nostdin` everywhere,
+- [x] **Step 2:** Add `schema_version` to every JSON written; legacy adapter reads files without it as `0.x`.
+- [x] **Step 3:** `events.jsonl` writer (keys per contract §4) next to `events.csv`.
+- [x] **Step 4:** ffmpeg latent fixes (plan §9.4): version-aware `-fps_mode`, `-nostdin` everywhere,
   `_find_exe` checks `os.X_OK`; job keys use `os.path.normcase`.
-- [ ] **Step 5:** triggered-mode accounting hooks (`pulse_index`, causes) — data model only; logic in T12.
-- [ ] **Step 6: Commit + push** per module.
+- [x] **Step 5:** triggered-mode accounting hooks (`pulse_index`, causes) — data model only; logic in T12.
+- [x] **Step 6: Commit + push** per module.
+
+**Status:** done 2026-12-03.
+- Step 1 (commit 2b1ac0a): 16 `camrec.core` modules + `camrec.platform.compat`, split verbatim from v5.4 by an AST
+  script (no unresolved names, no import cycles). Proof: `run_v54(core=True)` runs v5.4's own CameraWorker on the
+  extracted modules (150+ names routed) and reproduces the frozen golden output and drop accounting exactly.
+- Step 2: `camrec.core.schemas` (`schema_version` "1.0", v5.4 files read as "0.x", newer majors refused) and the three
+  shipped JSON Schemas; summaries, chunk info and timing reports are stamped; `events.jsonl` (OpenTelemetry log keys)
+  next to `events.csv`; `pulse_index` and `line_status` columns appended to the metadata CSV; `fps_mode_args()` used
+  by the GPU probe; `_find_exe` requires an executable file; `job_key()` uses `os.path.normcase` instead of `.lower()`;
+  `camrec.core.ffmpeg.detect()`.
+- Deferred on purpose: v5.4's `session.json` is still written by v5.4's CameraWorker in the golden harness; the new
+  session/summary format (descriptor, duration, frames.lost_by_cause, ...) is produced by the Controller in Task 6.
 
 ### Task 5: Settings schema, profiles, v5.4 import
 

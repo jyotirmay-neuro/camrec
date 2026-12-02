@@ -14,6 +14,7 @@ import numpy as np
 
 from camrec.core.config import APP_NAME, DEFAULT_FPS, REAL_TIMESTAMPS_FILE, STAGING_DIRNAME
 from camrec.core.log import log
+from camrec.core.schemas import stamp
 from camrec.core.util import atomic_write_json, read_json, utc_iso_ns
 
 # ---------------------------------------------------------------------------
@@ -435,7 +436,7 @@ def run_timing_report(folder: Path, fps: float | None = None) -> dict:
     joined = summary.get("joined") or {}
     res["video_file"] = joined.get("file")
     res["video_frame_rate"] = joined.get("video_frame_rate")
-    atomic_write_json(root / "timing_report.json", res)
+    atomic_write_json(root / "timing_report.json", stamp(res))
     (root / "timing_report.txt").write_text(timing_report_text(root, res), encoding="utf-8")
     if res.get("timestamps_v2_file") and res.get("cfr_ok") is False:
         (root / REAL_TIMESTAMPS_FILE).write_text(real_timestamps_readme(root, res), encoding="utf-8")

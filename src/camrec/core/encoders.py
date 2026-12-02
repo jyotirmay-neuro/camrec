@@ -21,6 +21,7 @@ from camrec.core.config import (
     PRESET_SPEED_MARGIN,
     is_gpu_encoder,
 )
+from camrec.core.ffmpeg import fps_mode_args, version_tuple_of
 from camrec.core.speed import _synthetic_raw, encoder_fps_estimate
 from camrec.core.verify import frame_quality
 from camrec.platform.compat import BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW, IS_WINDOWS
@@ -143,7 +144,7 @@ def probe_gpu_encoders(ffmpeg: str, codecs=("H265", "H264"), w: int = 640, h: in
                         cp = subprocess.run(
                             [ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
                              "-f", "rawvideo", "-pix_fmt", "gray", "-video_size", f"{w}x{h}", "-framerate", "30",
-                             "-i", str(raw), "-fps_mode", "passthrough", *gpu_args(enc, variant, q),
+                             "-i", str(raw), *fps_mode_args(version_tuple_of(ffmpeg)), *gpu_args(enc, variant, q),
                              "-f", "matroska", str(vid)],
                             capture_output=True, text=True, errors="replace", timeout=GPU_PROBE_TIMEOUT_S,
                             creationflags=flags)
@@ -153,7 +154,7 @@ def probe_gpu_encoders(ffmpeg: str, codecs=("H265", "H264"), w: int = 640, h: in
                             continue
                         dec = subprocess.run(
                             [ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error", "-i", str(vid),
-                             "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+                             *fps_mode_args(version_tuple_of(ffmpeg)), "-f", "rawvideo", "-pix_fmt", "gray", "-"],
                             capture_output=True, timeout=GPU_PROBE_TIMEOUT_S, creationflags=flags).stdout
                         if len(dec) != n * fb:
                             out["_notes"].append(f"{vendor} {enc} ({variant}): {len(dec) // fb} of {n} frames came back")

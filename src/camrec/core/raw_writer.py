@@ -7,6 +7,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import json
 import logging
 import logging.handlers
 import os
@@ -35,6 +36,7 @@ from camrec.core.frames import _END, EventItem, FramePacket, RecStats, SegmentBr
 from camrec.core.jobs import ChunkJob
 from camrec.core.log import RL, log
 from camrec.core.pool import AppendFile, FramePool
+from camrec.core.schemas import stamp
 from camrec.core.util import atomic_write_json, csv_line, gb, host_ns, is_disk_full_error, mib, utc_iso_ns
 from camrec.platform.compat import IS_WINDOWS, THREAD_PRIORITY_ABOVE_NORMAL, win_set_thread_priority
 
@@ -238,14 +240,16 @@ class RawChunkWriter:
             "clock_anchors": [s.anchors[k] for k in sorted(s.anchors)],
         }
         try:
-            atomic_write_json(s.root / "recording_summary.json", summary)
+            atomic_write_json(s.root / "recording_summary.json", stamp(summary))
         except Exception as exc:
             log.error(f"Could not write recording_summary.json: {exc}")
-        if self.events_f is not None:
+        for fh in (self.events_f, getattr(self, "events_jsonl_f", None)):
+            if fh is None:
+                continue
             try:
-                self.events_f.flush()
-                os.fsync(self.events_f.fileno())
-                self.events_f.close()
+                fh.flush()
+                os.fsync(fh.fileno())
+                fh.close()
             except Exception:
                 pass
         try:
@@ -296,6 +300,8 @@ class RawChunkWriter:
                 p.exposure_us, p.gain_db, p.crc_ok,
                 p.width, p.height, p.offset_x, p.offset_y, p.pixel_format,
                 c.segment, offset, md5,
+                "" if p.pulse_index is None else p.pulse_index,
+                "" if p.line_status is None else p.line_status,
             ])
             c.frames += 1
             c.end_received_index = p.received_index
@@ -449,7 +455,7 @@ class RawChunkWriter:
             raw = csvf = None
             try:
                 s.staging.mkdir(parents=True, exist_ok=True)
-                atomic_write_json(info_path, info)
+                atomic_write_json(info_path, stamp(info))
                 raw = AppendFile(raw_path, preallocate=s.frames_per_chunk * s.frame_bytes)
                 csvf = AppendFile(csv_path)
                 csvf.write_all(csv_line(CSV_HEADER))
@@ -542,7 +548,7 @@ class RawChunkWriter:
             "timestamp_tick_frequency_hz": s.timestamp_frequency,
         })
         try:
-            atomic_write_json(c.info_path, c.info)
+            atomic_write_json(c.info_path, stamp(c.info))
         except OSError as exc:
             # The open-time JSON + RAW size are still enough for the encoder.
             log.error(f"{c.stem}: could not update info JSON ({exc}).")
@@ -565,6 +571,8 @@ class RawChunkWriter:
 
     # ---------------- events / housekeeping ----------------------------------
 
+    # (see event_record() at module level for the JSON-lines format)
+
     def _open_events_file(self):
         path = self.s.root / "events.csv"
         new = not path.exists()
@@ -572,6 +580,8 @@ class RawChunkWriter:
         self._events_csv = csv.writer(self.events_f)
         if new:
             self._events_csv.writerow(["system_time_utc", "system_time_ns", "event", "count", "detail"])
+        # camrec: the same events as JSON lines with OpenTelemetry-log-model keys (plan §11)
+        self.events_jsonl_f = open(self.s.root / "events.jsonl", "a", encoding="utf-8", newline="\n", buffering=1)
 
     def _write_event(self, ev: EventItem):
         if ev.kind == "frame_gap":
@@ -583,6 +593,9 @@ class RawChunkWriter:
             self._events_csv.writerow(
                 [utc_iso_ns(ev.system_time_ns), ev.system_time_ns, ev.kind, ev.count, ev.detail]
             )
+            jf = getattr(self, "events_jsonl_f", None)
+            if jf is not None:
+                jf.write(json.dumps(event_record(ev)) + "\n")
         except Exception as exc:
             RL.log("events_fail", logging.ERROR, f"events.csv write failed: {exc}", 30)
 
@@ -632,3 +645,16 @@ class RawChunkWriter:
                            "Free space now or recording will stall.", 30)
             except OSError:
                 pass
+
+
+EVENT_SEVERITY = {"frame_gap": "ERROR", "grab_failed": "ERROR", "crc_error": "ERROR", "write_failed": "ERROR",
+                  "camera_lost": "ERROR", "disk_full": "ERROR", "usb_link_errors": "WARN", "usb_phy_errors": "WARN",
+                  "ram_buffer_full_wait": "WARN", "param_change": "WARN"}
+
+
+def event_record(ev: EventItem) -> dict:
+    """One events.jsonl line: OpenTelemetry log-model keys, no OTel dependency (plan §11)."""
+    return {"time_unix_nano": int(ev.system_time_ns),
+            "severity_text": EVENT_SEVERITY.get(ev.kind, "INFO"),
+            "body": ev.detail or ev.kind,
+            "attributes": {"event": ev.kind, "count": int(ev.count)}}
