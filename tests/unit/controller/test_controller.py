@@ -7,6 +7,7 @@ import json
 import subprocess
 import sys
 import threading
+import time
 from datetime import timedelta
 from pathlib import Path
 
@@ -68,6 +69,10 @@ def test_lock_held_by_another_process_and_dropped_when_it_dies(tmp_path):
     finally:
         child.kill()
         child.wait(30)
+    # Windows releases a dead process's byte-range locks asynchronously, shortly after it exits
+    deadline = time.monotonic() + 10
+    while is_locked(p) and time.monotonic() < deadline:
+        time.sleep(0.05)
     assert not is_locked(p), "the OS drops the lock with its process"
 
 
