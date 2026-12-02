@@ -1,0 +1,281 @@
+# Phase 1 — Core recorder: Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Build Phase 1 of camrec (plan §13.1) so that the whole hardware-free acceptance gate
+`pytest tests/acceptance -m phase1` passes, then run the hardware soaks.
+
+**Architecture:** The v5.4 single file is carved into the `camrec` package behind a Controller API
+(docs/UPGRADE_PLAN.md §5). Vendor frontends (`drivers/`) feed a vendor-free backend (`core/`); a fake driver
+and `camrec.testing` make every guarantee testable without hardware. The Qt GUI and the headless CLI are both
+clients of the Controller.
+
+**Tech Stack:** Python 3.12, pypylon, numpy, opencv-python-headless, imageio-ffmpeg (ffmpeg as a subprocess),
+PySide6-Essentials, platformdirs, tomlkit/tomllib, jsonschema, pyserial, pytest + pytest-qt, uv, hatchling.
+
+**How this plan is written (deviation from the default plan format, on purpose):** Phase 1 is ~48–59
+person-weeks, far too large to write every line of implementation into a plan. The **acceptance suite
+(`tests/acceptance/phase1/`) and the contract (`docs/testing/ACCEPTANCE_CONTRACT.md`) are the exact spec**.
+Each task below lists the acceptance tests it must turn green, the unit tests to write first, the files it
+owns, and its done criteria. Work TDD inside each task: unit test → red → implement → green → commit.
+
+**Environment:** always `.venv` (docs/DEVELOPMENT.md). Commands below use `py` for
+`.venv\Scripts\python.exe` (Windows) / `.venv/bin/python`.
+
+**Ground rules for every task**
+- Never edit an acceptance test to make it pass. If the contract is wrong, change contract + test together in
+  a separate commit that says why.
+- Never change the version (`0.1`) — only the owner bumps it.
+- Never weaken a v5.4 guarantee (plan §0); when in doubt, add a fault-suite case.
+- Commit after every green step. Push at the end of each task; CI must stay green for unit tests.
+
+---
+
+## File structure (target for Phase 1)
+
+```
+pyproject.toml                       T1   hatchling, version from src/camrec/__init__.py, extras, scripts
+basler_ir_recorder.py                T1   becomes the 3-line shim to camrec.cli:main; the v5.4 code is first
+                                          copied verbatim to src/camrec/testing/legacy/v54.py (T2 step 1)
+src/camrec/__init__.py               T1   __version__ = "0.1"
+src/camrec/__main__.py, cli.py       T1   argparse subcommands + legacy aliases
+src/camrec/paths.py                  T1   platformdirs, CAMREC_CONFIG_DIR, portable marker
+src/camrec/errors.py                 T1   VendorMismatch, SubjectRequired, DurationTooLong, ExcludedCamera,
+                                          ProfileError, RefusedByPreflight
+src/camrec/core/                     T4   pool, raw_writer, encode_service, verify, join, timing, ffmpeg,
+                                          encoders, events, schemas, recovery
+src/camrec/settings/                 T5   schema.py, profiles.py, legacy.py
+src/camrec/controller/               T6   controller.py, session.py, camera_session.py, group.py, decisions.py
+src/camrec/drivers/                  T7   base.py (CameraDriver/CameraHandle/Frame/FrameMeta), basler.py, fake.py
+src/camrec/models/                   T8   schema.py, library.py, match.py, probe.py, qualify.py, dialects/
+src/camrec/capacity.py               T11
+src/camrec/io_roles.py               T12  line roles, budget, pulse_index accounting helpers
+src/camrec/sync/                     T13  synclink.py, host.py, packs/synclink-avr/ (manifest, firmware src+hex)
+src/camrec/platform/                 T14  base.py, windows.py, linux.py, macos.py (stubs report unavailable)
+src/camrec/ui/                       T15  app.py, record_view.py, setup_view.py, advanced.py, model_library.py
+src/camrec/testing/                  T2/T3 fake rig, fakepylon, legacy runner, simulated sync device
+src/camrec/resources/                T4/T8/T13/T14 schemas/, camera_models/, firmware/, udev/, desktop/
+packaging/windows/                   T16  build_portable.ps1, install.ps1, … (moved from repo root/portable)
+tests/unit/                          all  per-module unit tests
+tests/acceptance/                    done the gates (already written)
+.github/workflows/ci.yml             T1   unit tests blocking; acceptance phase1 non-blocking until T17
+```
+
+---
+
+### Task 1: Package skeleton, CLI, CI
+
+**Files:** Create `pyproject.toml`, `src/camrec/{__init__,__main__,cli,paths,errors}.py`,
+`.github/workflows/ci.yml`, `tests/unit/test_cli.py`. Modify `basler_ir_recorder.py` → shim (after T2 has
+copied v5.4 into `src/camrec/testing/legacy/v54.py`; do T2 step 1 first).
+
+**Turns green:** `test_p1_packaging.py::{test_version_is_0_1, test_cli_version, test_pyproject_metadata,
+test_core_imports_are_gui_free, test_shim_runs_new_cli, test_settings_and_logs_go_to_user_dirs}`.
+
+- [ ] **Step 1: Unit tests first** in `tests/unit/test_cli.py`: `--version` output; unknown subcommand exits 2;
+  each legacy flag maps to its subcommand and writes "deprecated" to stderr; `paths.settings_file()` honours
+  `CAMREC_CONFIG_DIR` and `CAMREC_PORTABLE`.
+- [ ] **Step 2: Run** `py -m pytest tests/unit/test_cli.py -q` → FAIL (no package).
+- [ ] **Step 3: Implement** `pyproject.toml`:
+  `[project] name="camrec"`, `dynamic=["version"]`, `requires-python=">=3.10"`, `license="BSD-3-Clause"`,
+  `license-files=["LICENSE"]`, deps (numpy>=1.26,<3; opencv-python-headless>=4.11,<6; imageio-ffmpeg; platformdirs;
+  psutil; tomlkit; tomli; jsonschema; pyserial), extras `basler=["pypylon"]`, `gui=["PySide6-Essentials"]`,
+  `linux=["jeepney>=0.8"]`, `dev=[pytest, pytest-qt, pytest-timeout, ruff, build]`;
+  `[project.scripts] camrec="camrec.cli:main"`; `[project.gui-scripts] camrec-gui="camrec.ui.app:main"`;
+  `[tool.hatch.version] path="src/camrec/__init__.py"`; build backend `hatchling>=1.27`.
+  CLI with subcommand stubs that exit 3 ("not implemented") so later tasks fill them in.
+- [ ] **Step 4: Run** unit tests + the listed acceptance tests → PASS.
+- [ ] **Step 5: CI** `.github/workflows/ci.yml`: matrix windows-latest / ubuntu-24.04, Python 3.12, `uv venv`,
+  `uv pip install -e ".[dev,gui,basler]"`, `pytest tests/unit` (blocking),
+  `pytest tests/acceptance -m "phase1 and not slow"` with `continue-on-error: true` until T17.
+- [ ] **Step 6: Commit + push**: `feat: package skeleton, CLI and CI`.
+
+**Done when:** `uv pip install -e .` works on Windows and Linux CI; listed tests green.
+
+### Task 2: Characterisation harness (v5.4 under test)
+
+**Files:** Create `src/camrec/testing/legacy/{__init__,v54}.py` (v5.4 copied verbatim),
+`src/camrec/testing/fakepylon/` (the pypylon surface v5.4 uses: TlFactory, InstantCamera, GrabResult with chunk
+attributes, ConfigurationEventHandler, PlaceholderParameter behaviour), `tests/unit/test_fakepylon.py`.
+
+**Turns green (together with T3–T6):** `test_golden_equivalence_with_v54`, `test_v54_recording_folders_still_readable`,
+`test_v54_crash_folder_is_recovered`.
+
+- [ ] **Step 1:** `git mv`-free copy: `src/camrec/testing/legacy/v54.py` = byte-identical copy of the root
+  `basler_ir_recorder.py` (assert with a unit test comparing SHA-256 against commit 148cdf6's blob).
+- [ ] **Step 2: Unit tests** for fakepylon: deterministic frames from a seed; ChunkFrameID/ChunkTimestamp
+  advance per frame; missing node returns a PlaceholderParameter (pypylon ≥ 26.6 behaviour); `IsAvailable()`.
+- [ ] **Step 3:** `run_v54(rig, seconds, output_dir, codec)`: inject fakepylon via `sys.modules["pypylon"]`, drive
+  `CameraWorker` + `ChunkEncoder` headless (no Tk root: patch the Tk-bound callbacks), honour `crash_after_frames`
+  by killing the child process. Inject a frozen clock and `-threads 1` for determinism.
+- [ ] **Step 4:** Freeze golden outputs from v5.4 in `tests/unit/golden/` (RAW MD5s, frame_id/ts columns, FFV1
+  decoded MD5s) and a volatile-field list (plan §12.1).
+- [ ] **Step 5: Commit + push**: `test: v5.4 characterisation harness with fakepylon`.
+
+### Task 3: Fake rig and fake driver
+
+**Files:** `src/camrec/testing/{__init__,rig,specs,faults,virtual_clock,fake_gpu}.py`,
+`src/camrec/drivers/fake.py`, `tests/unit/test_fake_rig.py`.
+
+**Turns green (with T6):** every acceptance test that only needs recordings from fake cameras.
+
+- [ ] **Step 1: Unit tests:** rig.json round trip; `rig.env` contains `CAMREC_FAKE_RIG`; virtual clock advances
+  camera ticks at nominal fps independent of wall time; `clock_ppm` scales ticks; each `FaultPlan` field
+  produces the documented effect at the documented frame; `set_disk_free` consumed by the disk probe;
+  `inject(...)` works while streaming; `fake_gpu` encoder registered only when enabled.
+- [ ] **Step 2:** Implement; the fake driver implements the full CameraHandle contract (T7 defines it — write T7
+  Step 1 interface first, then this).
+- [ ] **Step 3: Commit + push**: `feat(testing): fake rig, faults and virtual clock`.
+
+### Task 4: Core extraction (pipeline out of the single file)
+
+**Files:** `src/camrec/core/{pool,raw_writer,encode_service,verify,join,timing,ffmpeg,encoders,events,schemas,recovery}.py`,
+`src/camrec/resources/schemas/*.schema.json`, `tests/unit/core/…`.
+
+**Turns green (with T6):** `test_recording_folder_contract`, `test_outputs_validate_against_shipped_schemas`,
+`test_events_jsonl_structure`, `test_check_*`, `test_timing_report`, `test_camera_clock_drift_corrected`,
+`test_path_keys_respect_case_sensitivity`.
+
+- [ ] **Step 1:** Move code function-by-function from v5.4 with its unit tests; after each move re-run the
+  T2 golden suite (must stay identical).
+- [ ] **Step 2:** Add `schema_version` to every JSON written; legacy adapter reads files without it as `0.x`.
+- [ ] **Step 3:** `events.jsonl` writer (keys per contract §4) next to `events.csv`.
+- [ ] **Step 4:** ffmpeg latent fixes (plan §9.4): version-aware `-fps_mode`, `-nostdin` everywhere,
+  `_find_exe` checks `os.X_OK`; job keys use `os.path.normcase`.
+- [ ] **Step 5:** triggered-mode accounting hooks (`pulse_index`, causes) — data model only; logic in T12.
+- [ ] **Step 6: Commit + push** per module.
+
+### Task 5: Settings schema, profiles, v5.4 import
+
+**Files:** `src/camrec/settings/{schema,profiles,legacy}.py`, `tests/unit/settings/…`.
+
+**Turns green:** `test_settings_list_is_generated_from_schema`, `test_invalid_durations_refused_before_opening_cameras`
+(validation half), `test_valid_durations_accepted_by_validator`, `test_default_duration_is_five_hours`,
+`test_v54_settings_import`.
+
+- [ ] Unit tests for every validation rule in contract §1 "Profile files" (exit code 2, key named in message).
+- [ ] Schema entries for all ~60 v5.4 tunables with type/unit/range/default/help/scope/advanced.
+- [ ] `camrec settings --list [--json]`. Commit + push.
+
+### Task 6: Controller, headless record, recover, check, recording lock
+
+**Files:** `src/camrec/controller/{controller,session,camera_session,group,decisions,results}.py`,
+CLI wiring for `record`, `recover`, `check`, `timing-report`, `self-check` (basic), `tests/unit/controller/…`.
+
+**Turns green:** `test_headless_record_profile_end_to_end`, `test_power_cut_then_recover_finds_everything`,
+`test_recover_never_touches_a_live_recording`, `test_second_headless_instance_cannot_steal_a_camera`,
+`test_subject_id_required`, `test_session_group_file_and_recursive_layout`, plus everything from T4 that needed
+a running recorder.
+
+- [ ] Move session lifecycle, encoder ownership, recovery scan and the mixed-encoder decision policy out of v5.4
+  `App` into the Controller; decision queue is non-modal (`Session.decisions`).
+- [ ] `.recording_active` held under an OS lock for the whole recording; every recovery path tries a
+  non-blocking lock first (plan §7.4).
+- [ ] Recursive discovery (depth ≤ 3), `session_group.json`. Commit + push.
+
+### Task 7: Driver contract and Basler driver
+
+**Files:** `src/camrec/drivers/{base,basler}.py`, `tests/unit/drivers/test_conformance.py` (runs against fake and,
+when a camera is attached, basler).
+
+**Turns green:** golden equivalence (with the basler driver over fakepylon), conformance suite.
+
+- [ ] Step 1: write `base.py` protocols exactly as plan §5.2 (release semantics, `segment`, `host_ns_at_retrieve`,
+  `reopen()`, `None` for unsupported fields).
+- [ ] Step 2: conformance tests; Step 3: basler driver = v5.4 pylon code behind the contract; capabilities via
+  `IsAvailable/IsReadable/IsWritable`. Commit + push.
+
+### Task 8: Camera model library core
+
+**Files:** `src/camrec/models/{schema,library,match,probe,qualify,userlib}.py`,
+`src/camrec/resources/camera_models/basler/{_dialect/*.toml,a2A2048-114umBAS.toml}`, CLI `camrec models …`.
+
+**Turns green:** all of `test_p1_camera_models.py` except `test_sync_qualification_s1_to_s3` (T13).
+
+- [ ] Implement schema `camdesc/1` per docs/design/camera_model_library.md (closed vocabularies, scope-gated
+  requirements, conflict classes, demotion rules); built-in a2A2048 descriptor with provenance.
+- [ ] Matching precedence + `AmbiguousMatch` + family-glob cap; probe (read-only + active with snapshot/restore);
+  record tests R1–R8 against the fake driver; exclusions → `ExcludedCamera`. Commit + push.
+
+### Task 9: Recording duration
+
+**Files:** `src/camrec/core/duration.py`, controller wiring.
+
+**Turns green:** `test_fixed_duration_stops_on_exact_frame`, `test_fixed_24h_duration_on_virtual_clock` (slow),
+`test_free_run_stops_on_user_stop`, `test_free_run_stops_cleanly_at_disk_reserve`,
+`test_duration_too_long_via_controller`.
+
+- [ ] Frame-exact stop on camera time; host-clock backup; `disk_reserve` clean stop (plan §7.7). Commit + push.
+
+### Task 10: Multi-camera
+
+**Files:** `src/camrec/controller/camera_session.py` (×N), `src/camrec/core/encode_service.py` invariants,
+`src/camrec/core/ram_budget.py`, frame-tap interface, `rotate_every`.
+
+**Turns green:** all of `test_p1_multicamera.py`.
+
+- [ ] EncodeService invariants (plan §7.2): per-recording binding, per-camera fallback, parked jobs, cumulative RAM
+  lock accounting, one decision per session. Vendor lock + `available_cameras()`. Commit + push.
+
+### Task 11: Capacity planner and preflight
+
+**Files:** `src/camrec/capacity.py`, `Session.preflight/accept_warnings`.
+
+**Turns green:** capacity tests in `test_p1_capacity_platform.py` and `test_free_run_never_refused_by_duration_rule`.
+
+### Task 12: Camera I/O and external clock
+
+**Files:** `src/camrec/io_roles.py`, driver line/counter/event support, timing changes (plan §6.5).
+
+**Prerequisite:** bench items §16.1–5 and 9 measured on the a2A2048; record results in the built-in descriptor.
+
+**Turns green:** `test_external_pulses_equal_frames`, `test_missed_triggers_and_pause_are_accounted`,
+`test_no_trigger_source_is_reported_not_hung`, `test_ttl_line_status_recorded`, `test_line_budget_enforced`.
+
+### Task 13: SyncLink v1, synclink-avr pack, synced groups
+
+**Files:** `src/camrec/sync/{synclink,host,flash}.py`, `src/camrec/testing/sync_sim.py`,
+`firmware/synclink-avr/` (source, BSD-3 + LGPL notices), `src/camrec/resources/firmware/synclink-avr/` (manifest, hex).
+
+**Turns green:** all SyncLink/synced-group tests in `test_p1_triggered_and_sync.py`, `test_sync_qualification_s1_to_s3`.
+
+- [ ] Protocol normative per plan §6.4 (CRC-8/SMBUS, seq, 64-bit µs, REPLAY, watchdog, reset detection).
+- [ ] Handshake per §6.6; `start_stop_in` armed state; S1–S3 qualification. Commit + push.
+
+### Task 14: Platform services and shutdown accounting
+
+**Files:** `src/camrec/platform/{base,windows,linux,macos}.py`, `src/camrec/resources/udev/69-camrec-cameras.rules`,
+CLI `doctor linux`, self-check checks.
+
+**Turns green:** platform tests in `test_p1_capacity_platform.py`, `test_sigterm_counts_tail_loss_and_stops_cleanly`.
+
+### Task 15: Qt GUI
+
+**Files:** `src/camrec/ui/{app,record_view,setup_view,advanced,decision_queue,model_library}.py`.
+
+**Turns green:** all `gui` tests in `test_p1_gui_and_build.py`.
+
+### Task 16: Lab build
+
+**Files:** move `build_portable.ps1` and `portable/*` to `packaging/windows/`; new side-by-side `install.ps1`
+(`C:\camrec`, registry `...\Uninstall\camrec`); portable build installs the wheel.
+
+**Turns green:** `test_installer_is_side_by_side_with_v54`, `test_portable_build_smoke` (slow),
+`test_wheel_builds_and_installs_in_clean_venv` (slow).
+
+### Task 17: Phase 1 gate
+
+- [ ] `py -m pytest tests/acceptance -m phase1` green on Windows and Ubuntu CI (slow tests included, nightly job).
+- [ ] Make the acceptance job blocking in CI.
+- [ ] Hardware soaks (plan §13.1 exit 6 and §13.3): 8 h Windows + 8 h Ubuntu with the real a2A2048; synced
+  group with a real Arduino running `synclink-avr`.
+- [ ] Release notes; tag only if the owner asks (version stays 0.1 unless told otherwise).
+
+---
+
+## Self-review
+
+- Spec coverage: every Phase 1 work stream in plan §13.1 maps to a task (Foundations T1–T4, Settings T5,
+  Controller T6, Driver + library T7–T8, Multi-camera T10, Duration T9, I/O T12, Sync device T13, Linux T14,
+  Qt T15, Lab build T16, `check` T6, Soaks T17).
+- Every acceptance test file in `tests/acceptance/phase1/` is named by at least one task.

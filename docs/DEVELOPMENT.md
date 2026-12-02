@@ -1,0 +1,36 @@
+# Development environment
+
+All development and testing of camrec uses **one dedicated environment**: `.venv` at the repo root,
+Python **3.12** (the plan's baseline), created with [uv](https://docs.astral.sh/uv/). Do not use conda
+envs, the system Python or the v5.4 portable runtime for camrec work.
+
+## Create it (once per machine)
+
+Windows (PowerShell):
+
+```powershell
+uv venv --python 3.12 .venv
+uv pip install --python .venv\Scripts\python.exe -r requirements-dev.txt
+```
+
+Linux / macOS:
+
+```bash
+uv venv --python 3.12 .venv
+uv pip install --python .venv/bin/python -r requirements-dev.txt
+```
+
+Once `pyproject.toml` exists (Phase 1, Foundations), also install the package itself in editable mode:
+`uv pip install --python .venv\Scripts\python.exe -e ".[basler,gui,dev]"` (add `linux` on Linux).
+
+## Use it
+
+```powershell
+.venv\Scripts\python.exe -m pytest tests/acceptance -m "phase1 and not slow"
+.venv\Scripts\python.exe -m pytest tests/acceptance -m phase1          # full Phase 1 gate
+.venv\Scripts\python.exe -m ruff check .
+```
+
+Or activate it first (`.venv\Scripts\Activate.ps1` / `source .venv/bin/activate`) and drop the prefix.
+
+`.venv/` is git-ignored. If it breaks, delete the folder and recreate it with the commands above.

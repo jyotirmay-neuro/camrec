@@ -1,0 +1,19 @@
+# Development and test dependencies for camrec (docs/DEVELOPMENT.md).
+# Runtime deps move to pyproject.toml in Phase 1 (Foundations); keep this file for the test tooling.
+pytest
+pytest-qt
+pytest-timeout
+jsonschema
+PySide6-Essentials
+numpy
+opencv-python-headless
+pillow
+pypylon
+imageio-ffmpeg
+pyserial
+platformdirs
+psutil
+tomlkit
+hatchling
+build
+ruff

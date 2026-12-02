@@ -29,6 +29,15 @@ Read the plan: **[docs/UPGRADE_PLAN.md](docs/UPGRADE_PLAN.md)**. Supporting mate
 [camera model library design](docs/design/camera_model_library.md),
 [licensing](docs/LICENSING.md), [toolkit audits](docs/audits/).
 
+## Building it
+
+- **Dev environment:** one dedicated `.venv` (Python 3.12, uv) — see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+- **Definition of done:** hardware-free acceptance suites in `tests/acceptance/` (`-m phase1`, `-m phase2`),
+  written before the code, with the surfaces they rely on in
+  [docs/testing/ACCEPTANCE_CONTRACT.md](docs/testing/ACCEPTANCE_CONTRACT.md).
+- **Task plans:** [Phase 1](docs/superpowers/plans/2026-12-02-phase1-core-recorder.md),
+  [Phase 2](docs/superpowers/plans/2026-12-02-phase2-extensions.md).
+
 ## Licence
 
 BSD-3-Clause — see [LICENSE](LICENSE) and [docs/LICENSING.md](docs/LICENSING.md) for dependency
