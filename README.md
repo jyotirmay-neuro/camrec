@@ -4,7 +4,7 @@ A behaviour-video recorder for machine-vision cameras that **never loses a frame
 is written RAW first, every frame is verified after encoding before its RAW is deleted, every loss is
 counted with its cause, and timing comes from the camera's own clock.
 
-> **Status: planning / phase 0.** The working program today is the single-file
+> **Status: planning; Phase 1 not started. Version 0.1** (bumped only when the owner asks). The working program today is the single-file
 > **Basler IR Recorder v5.4** (`basler_ir_recorder.py`, user guide in
 > [docs/user_guide_v5.4.md](docs/user_guide_v5.4.md)). It is imported here unchanged as the baseline.
 > The lab's production copy stays in its original folder and is not affected by work in this repo.
@@ -18,7 +18,7 @@ counted with its cause, and timing comes from the camera's own clock.
   of that vendor's models in one session.
 - A **camera model library**: describe any area-scan model of either vendor (probed from a connected
   camera where possible), so it can be supported without code changes; the few excluded camera types
-  (line-scan, embedded BCON/MIPI, Camera Link, 3D/ToF) are listed in the plan, §5.6.
+  (line-scan, embedded BCON/MIPI/GMSL, Camera Link, 3D/ToF; confirmed by the owner) are listed in the plan, §5.6.
 - Pluggable trigger/TTL/sync hardware: Arduino, Teensy, RP2040 boards as data-only "sync device packs";
   DAQs record our signals with their own software, and `align` maps them afterwards.
 - Windows and Linux first-class; macOS (Apple Silicon) best-effort through pip.
@@ -38,7 +38,7 @@ obligations (bundled builds have extra duties for ffmpeg, Qt and the Basler pylo
 
 `camrec` is temporary. Until the real name is chosen, keep it only in these places so a rename is one
 search-and-replace: the repo folder, `LICENSE` copyright line, this README, `docs/UPGRADE_PLAN.md`, and (from
-phase 0a) the `[project] name`, the `src/camrec/` package directory, the console-script and entry-point group
+the start of Phase 1) the `[project] name`, the `src/camrec/` package directory, the console-script and entry-point group
 names in `pyproject.toml`, the udev rule file name, and the platformdirs app name. Choose the final name before
 the first release that writes user data, so users' model libraries are not orphaned. The docs write the
 console script as `recorder` (plan §10.1).

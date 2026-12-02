@@ -89,13 +89,13 @@ A value is always a plain TOML value. Provenance lives in the separate `[provena
 | match.model | str (exact) | REC* | P: `DeviceModelName` | – | Exactly one of `model` or `model_glob`. |
 | match.model_glob | str (fnmatch, case-sensitive) | REC* | – | – | Literal prefix of at least 3 characters. Lint warns when it overlaps another glob in the library. `*` alone is forbidden. |
 | match.firmware | version range, e.g. `">=1908.0.165.0, <2000"` | OPT | P: `DeviceFirmwareVersion` | any | Parsed by the vendor parser: FLIR dotted numeric; Basler numeric tokens extracted from the string, with exact string equality as fallback. |
-| match.interfaces | list enum {usb3, gige, gige5, gige10, cxp} | REC | P: `GetDeviceClass()` / `TLType` / `DeviceLinkSpeed`, plus the model suffix | – | Non-empty. gmsl and bcon are rejected in v1: no timestamps, chunks or events, and embedded hosts only. |
+| match.interfaces | list enum {usb3, gige, gige5, gige10, cxp} | REC | P: `GetDeviceClass()` / `TLType` / `DeviceLinkSpeed`, plus the model suffix | – | Non-empty. Embedded interfaces (BCON/MIPI, GMSL) and Camera Link are permanently excluded (plan §5.6): no PC-side timestamps, chunks or events, embedded hosts only, or a frame grabber is needed. |
 | match.routes | list enum {pylon, pyspin, gentl} | OPT | – | all routes the vendor supports | Each route must have a driver installed to qualify on it. |
 | match.serials | list str | OPT (unit overlays only) | P: `DeviceSerialNumber` | [] | Allowed only in files with `kind="unit_overlay"`. |
 | identity.family | enum per vendor (ace2, ace_classic, dart, boost, pulse, bfs, bfs_bd2, oryx, firefly, forge, gs3, cm3, fl3, bfly) | REC | P: regex on the model plus `DeviceFamilyName` | from glob | Must agree with the suffix regex, otherwise warn. |
 | identity.dialect | enum (presets above) | REC | P (heuristic): `ExposureTimeAbs` available ⇒ classic_gige; `VideoMode` or any `pgr*` node, or a TriggerSelector without FrameStart ⇒ pgr_legacy | from `inherits` | Must equal the inherited preset's dialect. |
 | identity.scan_type | enum {areascan} | REC | P: `DeviceScanType`; fallback: AcquisitionLineRate present and AcquisitionFrameRate absent ⇒ line scan | areascan | Linescan is always refused (racer, racer 2). |
-| identity.color | enum {mono, bayer_rg, bayer_gb, bayer_gr, bayer_bg} | REC | P: `PixelColorFilter`, Bayer* entries in PixelFormat (read after ReverseX/Y) | – | A colour model is limited to Mono8 until plan phase 3c, with a warning that colour Mono8 is processed Y, not raw. |
+| identity.color | enum {mono, bayer_rg, bayer_gb, bayer_gr, bayer_bg} | REC | P: `PixelColorFilter`, Bayer* entries in PixelFormat (read after ReverseX/Y) | – | A colour model is limited to Mono8 until plan Phase 2 (pixel formats), with a warning that colour Mono8 is processed Y, not raw. |
 | identity.shutter | enum {global, rolling, global_reset} | SYNC | P: `SensorShutterMode` where present; else M | – | rolling or global_reset ⇒ `io.exposure_active_mode` must be set before exposure_out is allowed. |
 | identity.sensor_name | str | OPT | M | – | – |
 | identity.sfnc_version | str | OPT | P: `DeviceSFNCVersionMajor/Minor/SubMinor` | – | Recorded, never matched on. |
@@ -125,7 +125,7 @@ A value is always a plain TOML value. Provenance lives in the separate `[provena
 
 | Key | Type / unit | Level | Probe / M | Default | Validation |
 |---|---|---|---|---|---|
-| pixel.formats[] | array of {pfnc (PFNC name), vendor_name (exact PixelFormat entry), container_bits {8,16,24}, significant_bits, packing enum {none, pfnc_lsb (Mono10p/12p), gev_packed (Mono12Packed/Mono10Packed), legacy_raw}, endian {le, be}, ffmpeg_pix_fmt} | REC | P: `PixelFormat` entries, `PixelSize`, `PixelDynamicRangeMax`. Packing is a fixed table keyed on vendor_name, confirmed with a test pattern during qualification. | – | Every vendor_name must map to an unpacker the driver implements, so the packing values are a closed set. Mono8 must be present until phase 3c. Mono12Packed and Mono12p are never treated as the same. max_value = 2^significant_bits − 1 is checked against `PixelDynamicRangeMax` where that node exists. |
+| pixel.formats[] | array of {pfnc (PFNC name), vendor_name (exact PixelFormat entry), container_bits {8,16,24}, significant_bits, packing enum {none, pfnc_lsb (Mono10p/12p), gev_packed (Mono12Packed/Mono10Packed), legacy_raw}, endian {le, be}, ffmpeg_pix_fmt} | REC | P: `PixelFormat` entries, `PixelSize`, `PixelDynamicRangeMax`. Packing is a fixed table keyed on vendor_name, confirmed with a test pattern during qualification. | – | Every vendor_name must map to an unpacker the driver implements, so the packing values are a closed set. Mono8 must be present until Phase 2 (pixel formats). Mono12Packed and Mono12p are never treated as the same. max_value = 2^significant_bits − 1 is checked against `PixelDynamicRangeMax` where that node exists. |
 | pixel.adc_bit_depths | list int | REC when the node exists | P: `AdcBitDepth` entries | – | For each format, significant_bits ≤ the selected ADC depth. |
 | pixel.big_endian_node | str | OPT | P: `PixelBigEndian` (pgr_legacy) | – | If present it is forced to little-endian during apply, and the read-back is checked. |
 | pixel.color_mono_is_processed | bool | REC if colour | M (Basler doc: Y of YCbCr) | true | – |
@@ -298,10 +298,10 @@ evidence = ["evidence/2026-12-02_R.json"]
 | L4 | field-tested | At least 3 recordings totalling ≥ 8 h, including one unattended run of ≥ 8 h. The `recorder check` and timing reports are clean on the qualified firmware. Evidence: recording ids and report hashes. | Badge only; nothing extra is unlocked. Built-in descriptors aim for L4. |
 
 **Record battery R1–R8:**
-- R1: apply and read back at 3 setting points (minimum exposure, maximum exposure capped at 1 s, and midpoint gain), every binning factor, and every pixel format the installed driver accepts (Mono8 only before plan phase 3c; other declared formats are re-tested when 3c ships).
+- R1: apply and read back at 3 setting points (minimum exposure, maximum exposure capped at 1 s, and midpoint gain), every binning factor, and every pixel format the installed driver accepts (Mono8 only before plan Phase 2 (pixel formats); other declared formats are re-tested when the plan's Phase 2 pixel-format work ships).
 - R2: lock_fixed returns 0 violations, and the probe found no unhandled `*Auto` node.
 - R3: 120 s free run at the planned maximum (90 % of the resulting fps at the chosen geometry), with 0 frame_id gaps and 0 transport loss.
-- R4: encode, verify and MD5 round trip for every declared pixel format the installed driver accepts (Mono8 only before phase 3c), bit-exact against the test pattern when available.
+- R4: encode, verify and MD5 round trip for every declared pixel format the installed driver accepts (Mono8 only before Phase 2 (pixel formats)), bit-exact against the test pattern when available.
 - R5: tick_hz measured against host monotonic time over 60 s, within ±500 ppm (Basler USB), and the counter wrap logic exercised on synthetic data.
 - R6: 10 × stop/start and 2 × reopen; segment increments, and tick_reset is detected.
 - R7: user unplugs the camera; removal is detected and reconnect works.
@@ -360,10 +360,11 @@ Mechanics:
 
 1. **Vendor lock.** If the camera's vendor differs from the session vendor, it is listed greyed out: "different vendor – start a new session".
 2. **Hard reject** (shown with the reason, never openable):
-   - Linescan;
-   - GMSL or BCON interface;
+   - Linescan (racer, racer 2) — permanent exclusion (plan §5.6);
+   - embedded BCON/MIPI or GMSL interface, or Camera Link — permanent exclusion;
+   - 3D/ToF multi-part output (blaze) — permanent exclusion;
    - no route can open the camera;
-   - no Mono8 format (until phase 3c);
+   - no Mono8 format (until Phase 2 (pixel formats));
    - the exposure node cannot be written;
    - an auto feature cannot be turned off.
 3. **Family glob match** ⇒ "inferred". **Otherwise** the generic preset for the detected dialect is used ⇒ "provisional".

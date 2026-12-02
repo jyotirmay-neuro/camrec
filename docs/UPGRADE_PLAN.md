@@ -1,7 +1,17 @@
 # Upgrade plan: Basler IR Recorder v5.4 → v6 (multi-vendor, multi-camera, cross-platform)
 
-Status: **rev 3 — owner decisions applied** · 2026-12-02 · supersedes the build-order sections of
+> **Naming and version.** "v6" is only this plan's working name for the new recorder. Its software
+> version **starts at 0.1** and is bumped **only when the owner asks** (§10.5).
+
+Status: **rev 4 — two-phase roadmap** · 2026-12-02 · supersedes the build-order sections of
 [AUDIT_toolkits_compiled.md](audits/AUDIT_toolkits_compiled.md); its feature matrix still stands.
+
+**Rev 4 changes** (owner, 2026-12-02):
+
+- the roadmap is now **two phases**, each one large merged development and one release (§13);
+- the version restarts at **0.1** and is bumped only on the owner's request (§10.5);
+- recording duration is **free run or any fixed duration up to 24 h** (§7.7);
+- the camera-type exclusions are **confirmed** (§5.6).
 
 **Rev 3 changes** (owner decisions, 2026-12-02): Qt approved; licence BSD-3-Clause
 ([LICENSING.md](LICENSING.md)); placeholder package name `camrec`, repo at `D:\Github_clone\camrec`,
@@ -42,15 +52,20 @@ Conventions used below:
 
 - **Any number of cameras**, run **independently** (each with its own start/stop), **hardware-synced**, or **clock-shared but independently started**.
 - **Several camera vendors**, through a frontend (vendor driver) → backend (our pipeline) split. Basler is first; FLIR follows. **One vendor per session; any mix of that vendor's models in one session.**
-- **A camera model library.** Users add any model by describing (and, with a connected camera, probing) the features that can break the app or that integration needs, so every area-scan Basler and FLIR model on USB3, GigE or CoaXPress can be supported without code changes. The few excluded camera types (line-scan (Basler racer/racer 2), embedded BCON/MIPI/GMSL, Camera Link, and 3D/ToF multi-part (Basler blaze)) are listed with reasons in §5.6 and await the owner's confirmation.
+- **A camera model library.** Users add any model by describing (and, with a connected camera, probing) the features that can break the app or that integration needs, so every area-scan Basler and FLIR model on USB3, GigE or CoaXPress can be supported without code changes. The few excluded camera types (line-scan (Basler racer/racer 2), embedded BCON/MIPI/GMSL, Camera Link, and 3D/ToF multi-part (Basler blaze)) are listed with reasons in §5.6 (confirmed by the owner).
 - **Pluggable clock / trigger / TTL hardware.** DAQs record our signals with their own software and are never driven by us; pulse generators and behaviour boxes can clock cameras without any communication. Arduino, Teensy, RP2040 and similar boards are added as data-only "sync device packs" that speak one small serial protocol.
 - **Platforms.** Windows and Linux are first-class. macOS on Apple Silicon is best-effort, through pip alone, with nothing for us to build or sign.
 - **A simpler main window.** Every advanced setting stays reachable and is generated from one schema.
 - **Three install routes:** Setup.exe, the portable zip, and `git clone` + `pip install`.
 
-**Cost.** The §13.1 phases add up to about **69–85 pw** (≈ 74–93 pw with the optional items; rev 3 adds the camera model library). A **minimum viable path of ~42–46 pw** (§13.2) delivers the owner's priorities: multi-camera (independent and synced, mixed models of one vendor), a serial Arduino trigger, Linux + Windows, and pip from a clone. Everything else is sequenced after it.
+**Plan shape and cost.** Two large merged developments (§13):
 
-**Decisions.** Made on 2026-12-02 and recorded in §15. Still open (§15): the final package name; confirming the camera-type exclusions (§5.6); the FLIR route once the deferred `.cti` check is done (it gates the FLIR part of phase 3b only); the GitHub owner/organisation; hardware; and two conditional items (Python 3.12 baseline, tech-transfer sign-off).
+- **Phase 1 — Core recorder** (≈ 48–59 pw) delivers the owner's priorities in one release: multi-camera (independent and synced, mixed models of one vendor), a serial Arduino trigger, Linux + Windows, pip from a clone, the Qt GUI, and recording either as a free run (until stopped) or for a fixed duration of up to 24 h.
+- **Phase 2 — Extensions and distribution** (≈ 23–30 pw; ≈ 30–37 with optional items) covers everything else.
+
+The total is ≈ 71–89 pw, or ≈ 78–96 pw with optional items.
+
+**Decisions.** Made on 2026-12-02 and recorded in §15. Still open (§15): the final package name; the FLIR route once the deferred `.cti` check is done (it gates the FLIR part of Phase 2 only); the GitHub owner/organisation; hardware; and two conditional items (Python 3.12 baseline, tech-transfer sign-off).
 
 ---
 
@@ -141,7 +156,7 @@ and most do none:
   - **Windows:** Basler's signed USB3 Vision driver (pylon installer or `pylon_USB_Camera_Driver.msi`; admin, once).
   - **Linux:** udev rules (root, once), and `usbcore.usbfs_memory_mb` raised from the 16 MB default.
   - **macOS:** nothing. USB is user-space libusb, and the framework is Basler-signed.
-- **pypylon ≥ 26.6 changed behaviour, and we already pin 26.8.** A missing node returns a `PlaceholderParameter` instead of raising. Every `node(...) is None` feature test in v5.4 must become `IsAvailable()` / `IsReadable()` / `IsWritable()` (phase 0a).
+- **pypylon ≥ 26.6 changed behaviour, and we already pin 26.8.** A missing node returns a `PlaceholderParameter` instead of raising. Every `node(...) is None` feature test in v5.4 must become `IsAvailable()` / `IsReadable()` / `IsWritable()` (Phase 1).
 
 **a2A2048-114umBAS (ace 2 R Basic) I/O.**
 
@@ -211,7 +226,7 @@ There is **no opto output and no Line4**.
 
 **Vocabulary and capabilities.**
 
-- The **backend vocabulary is GenICam SFNC feature names, PFNC pixel-format names and SI units.** Exact versions are pinned in phase 3a and recorded per recording.
+- The **backend vocabulary is GenICam SFNC feature names, PFNC pixel-format names and SI units.** Exact versions are pinned in Phase 1 and recorded per recording.
 - Lines are addressed by **role**, never by number.
 - Every audit is **capability-driven** and states in the summary which audits ran.
 
@@ -228,7 +243,7 @@ There is **no opto output and no Line4**.
 | | Windows 10/11 x64 | Linux x86_64 (Ubuntu 22.04/24.04) | Linux aarch64 | macOS 14+ arm64 | macOS x86_64 |
 |---|---|---|---|---|---|
 | Tier | **1** | **1** | 2 | **2: best-effort, pip only** | 3: unsupported, may work |
-| Install routes | Setup.exe, portable zip, pip | pip; portable uv tarball (phase 9) | pip | pip | pip |
+| Install routes | Setup.exe, portable zip, pip | pip; portable uv tarball (Phase 2) | pip | pip | pip |
 | Basler | pip + Basler USB driver | pip + udev + usbfs | same | pip only [BENCH: never run] | pip, untested |
 | FLIR (PySpin) | manual wheel, Py 3.10/3.12 | manual; 22.04→3.10, 24.04→3.12 | manual | manual, 3.10/3.12 | ✘ |
 | GenTL (harvesters) | ✔ | ✔ if `.cti` present (unconfirmed) | ✔ same | ✔ same | ✘ (no genicam wheel) |
@@ -277,7 +292,7 @@ macOS stays best-effort **until someone runs `recorder self-check` and an 8-hour
  └──────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-The **Controller** is a real extraction, **phase 2b**. Today `App` builds the encoder and the worker, owns the recovery scan, and hands Tk dialog callbacks to the encoder; it reaches into the worker in 55 places. After the extraction, the Tk/Qt UI and `recorder record` are both clients of the Controller.
+The **Controller** is a real extraction, **Phase 1**. Today `App` builds the encoder and the worker, owns the recovery scan, and hands Tk dialog callbacks to the encoder; it reaches into the worker in 55 places. After the extraction, the Tk/Qt UI and `recorder record` are both clients of the Controller.
 
 ### 5.2 Driver contract
 
@@ -314,7 +329,7 @@ class CameraHandle(Protocol):
   - capability detection with `PlaceholderParameter` nodes;
   - read-back of applied settings.
 
-### 5.3 Pixel formats (phase 3c; Mono8-only until then)
+### 5.3 Pixel formats (the Phase 2 pixel-format work; Mono8-only until then)
 
 - **Accepted formats:** PFNC Mono8, Mono10, Mono12 and Mono16 (unpacked, in a 16-bit container), Bayer\*8, and RGB8/BGR8. Packed variants (Mono10p, Mono12p, Mono12Packed) are unpacked by the frontend, which keeps the PFNC name and `significant_bits`.
 - **Encoding input.** Each format declares its ffmpeg input `pix_fmt` (gray / gray10le / gray12le / gray16le). Bayer is stored as a grey plane plus a `cfa_pattern` unless FFV1 Bayer input is verified.
@@ -327,17 +342,17 @@ class CameraHandle(Protocol):
   - RGB is checked with PSNR per channel.
   - **The MD5 is always taken of the frame as acquired.**
 - **Colour cameras.** `lock_fixed` also disables BalanceWhiteAuto and colour-transform auto, and logs the white-balance ratios.
-- **Until phase 3c ships**, Capabilities filtering limits drivers to Mono8.
+- **Until the Phase 2 pixel-format work ships**, Capabilities filtering limits drivers to Mono8.
 
 ### 5.4 Drivers
 
 | Driver | Phase | Notes |
 |---|---|---|
-| `fakepylon` (test double, not a driver) | 0a | implements only the pypylon surface v5.4 uses; injected via `sys.modules` |
-| `basler` | 3a | extraction of today's pylon code, behaviour-preserving; the hard `CAMERA_MODEL` filter is replaced by descriptor matching (§5.6) |
-| `fake` | 3a | CameraDriver simulation: patterns, drift, drops, reconnects, missed triggers, slow delivery |
-| `genicam` | 3b | harvesters + any `.cti`; first exit test is the owner's Basler via Basler's GenTL producer [BENCH: is the `.cti` in the wheel?] |
-| `flir` | 3b, optional | native PySpin for features GenTL cannot reach; manual install, `recorder doctor flir` |
+| `fakepylon` (test double, not a driver) | 1 (first, Foundations) | implements only the pypylon surface v5.4 uses; injected via `sys.modules` |
+| `basler` | 1 | extraction of today's pylon code, behaviour-preserving; the hard `CAMERA_MODEL` filter is replaced by descriptor matching (§5.6) |
+| `fake` | 1 | CameraDriver simulation: patterns, drift, drops, reconnects, missed triggers, slow delivery |
+| `genicam` | 2 | harvesters + any `.cti`; first exit test is the owner's Basler via Basler's GenTL producer [BENCH: is the `.cti` in the wheel?] |
+| `flir` | 2, optional | native PySpin for features GenTL cannot reach; manual install, `recorder doctor flir` |
 
 ### 5.5 Threads, processes, frame taps
 
@@ -346,7 +361,7 @@ class CameraHandle(Protocol):
   - A tap can never block acquisition or writing.
   - Tap drops are counted separately from recording loss.
   - Closed-loop latency is not guaranteed; Bonsai or DLC-live read the tap.
-  - The interface is defined in phase 5; a localhost MJPEG viewer is optional (phase 8).
+  - The interface is defined in Phase 1; a localhost MJPEG viewer is optional (Phase 2).
 
 ### 5.6 Camera model library (R10, R11)
 
@@ -386,7 +401,7 @@ route:
 | L0 draft | saved, may be invalid | editing |
 | L1 declared | schema-valid, required fields filled | matching, preview |
 | L2 probed | probe agrees with the declaration (or conflicts resolved) | recording, with a "not yet qualified" banner |
-| L3 qualified | record battery R1–R8 passed (read-back, autos off, 120 s loss-free run, encode/verify round trip per pixel format the driver accepts (Mono8 until 3c), tick vs host clock, stop/start/reopen, unplug, host stall); sync battery S1–S6 for sync | recording without banner; synced groups, line roles |
+| L3 qualified | record battery R1–R8 passed (read-back, autos off, 120 s loss-free run, encode/verify round trip per pixel format the driver accepts (Mono8 until the Phase 2 pixel-format work), tick vs host clock, stop/start/reopen, unplug, host stall); sync battery S1–S3 for `trigger_in`/`exposure_out` roles, S4–S6 for `ttl_in` roles and the exact closed-loop audit | recording without banner; synced groups, line roles |
 | L4 field-tested | ≥ 3 recordings, ≥ 8 h, clean `check` reports | badge only |
 
 Editing a field, a firmware outside the qualified stamp, or a matching known issue demotes the level.
@@ -415,10 +430,10 @@ error, never a silent pick. Family globs are capped at L2.
 - It cannot join synced groups or take line roles.
 - A banner offers "Add this model…", which opens the library window with the probe loaded.
 - **What still blocks a model** (known or unknown), always shown with the reason:
-  - line-scan (Basler racer, racer 2): the pipeline, verification and timing work per area frame; line assembly is a different product. **Permanent exclusion, owner to confirm** (§15).
-  - embedded interfaces (BCON/MIPI dart, GMSL) and Camera Link: no PC-side timestamps, chunks or events through the SDK, or a frame grabber is needed. **Permanent exclusion, owner to confirm.**
-  - 3D/ToF multi-part output (Basler blaze): needs GenDC/multi-part, out of scope (§13.4). **Permanent exclusion, owner to confirm.**
-  - no Mono8 format: **temporary**, lifted by phase 3c.
+  - line-scan (Basler racer, racer 2): the pipeline, verification and timing work per area frame; line assembly is a different product. **Permanent exclusion** (confirmed by the owner, 2026-12-02).
+  - embedded interfaces (BCON/MIPI dart, GMSL) and Camera Link: no PC-side timestamps, chunks or events through the SDK, or a frame grabber is needed. **Permanent exclusion** (confirmed).
+  - 3D/ToF multi-part output (Basler blaze): needs GenDC/multi-part, out of scope (§13.4). **Permanent exclusion** (confirmed).
+  - no Mono8 format: **temporary**, lifted by the Phase 2 pixel-format work.
   - exposure not writable, or an auto feature that cannot be switched off: the v5.4 guarantee of fixed, read-back brightness would break.
   - no installed route can open the camera (e.g. a FLIR model before PySpin or a `.cti` is installed): fixed by installing the SDK.
 
@@ -470,14 +485,20 @@ Red cells block the affected group or role. Amber cells warn and are logged.
   through the driver conformance suite.
 - Every recording stores the resolved descriptor, its revision, content hash and level.
 
-**Phasing.**
+**Phasing** (§13).
 
-- **3a:** schema, loader, dialect presets, matching, probe (both tiers), record battery R1–R8,
-  `recorder models` CLI, built-in descriptor for the a2A2048-114umBAS (+2–3 pw).
-- **5:** the Qt window, the unknown-model flow and the compatibility matrix (+2 pw).
-- **4 / MVP-3:** sync tests S1–S3 (trigger, overtrigger, exposure_out), enough for L3 sync scope on the `trigger_in` and `exposure_out` roles, so synced groups are available in the MVP.
-- **6:** the remaining sync tests S4–S6 (TTL latch, counter limit, timestamp latch point), needed for `ttl_in` roles and the exact closed-loop audit.
-- **3b:** FLIR dialects and descriptors.
+- **Phase 1:**
+  - schema, loader, dialect presets and matching;
+  - probe (both tiers) and record tests R1–R8;
+  - the `recorder models` CLI;
+  - the built-in a2A2048-114umBAS descriptor;
+  - the Qt window, the unknown-model flow and the compatibility matrix;
+  - sync tests S1–S3, which give L3 sync scope for `trigger_in` and `exposure_out`, so synced groups ship
+    in Phase 1.
+- **Phase 2:**
+  - sync tests S4–S6 (TTL latch, counter limit, timestamp latch point), needed for `ttl_in` roles and the
+    exact closed-loop audit;
+  - FLIR dialects and descriptors.
 
 ---
 
@@ -711,7 +732,7 @@ In camera-primary mode, the secondaries are armed first and the primary is start
   - 10 kΩ pull-downs on every trigger output.
   - Shielded twisted pair, ≤ 10 m.
   - **Never drive LEDs from an MCU or camera pin.** Use a logic-level MOSFET or a constant-current driver.
-- **Sync breakout board (phase 7, +2 pw).** It provides level shifting, buffered per-camera trigger outputs, opto-safe drive, exposure-feedback buffers, one illumination channel and BNCs for the DAQ. The schematic and BOM live in the repo.
+- **Sync breakout board (Phase 2, +2 pw).** It provides level shifting, buffered per-camera trigger outputs, opto-safe drive, exposure-feedback buffers, one illumination channel and BNCs for the DAQ. The schematic and BOM live in the repo.
 
 ### 6.9 Aligning with a DAQ we do not control
 
@@ -741,7 +762,7 @@ In camera-primary mode, the secondaries are armed first and the primary is start
 - **Independent:** each camera has its own START/STOP, folder, subject ID, clock mode and anchor.
 - **Synced:** one clock and one START/STOP per group (§6.6). The per-camera buttons are greyed out and labelled with the reason.
 - **Clock-shared independent:** described in §6.7.
-- Groups and independent cameras can be mixed in one session (post-MVP).
+- Groups and independent cameras can be mixed in one session (Phase 2).
 - **One vendor per session; any of that vendor's models** in any mode (R11). Each camera uses its own model
   descriptor, and the compatibility matrix (§5.6) decides which cameras may form a synced group.
 
@@ -770,11 +791,11 @@ In camera-primary mode, the secondaries are armed first and the primary is start
 
 ### 7.3 Capacity planner ("can this PC do it?")
 
-**Policy.** Every verdict is a **logged, overridable warning** (R5). There are only three hard refusals, each because loss would be certain:
+**Policy.** Every verdict is a **logged, overridable warning** (R5). There are only three hard capacity refusals, each because loss would be certain (setting validation, such as the 24 h duration cap of §7.7 and the trigger-fit checks of §6.6, is separate):
 
 - (a) the free disk cannot hold one chunk plus the RAW backlog;
 - (b) RAM is below the minimal single-camera pool;
-- (c) **until rotation and verified offload (§7.6) exist,** the disk cannot hold the configured duration.
+- (c) **fixed duration only:** the disk cannot hold the configured duration plus the RAW backlog, unless verified offload with source deletion (§7.6) is configured and the planner shows it keeps up. A **free run** is never refused under (c): the planner shows the time until the disk reserve, and the recording stops cleanly there (§7.7).
 
 **Checks:**
 
@@ -784,7 +805,7 @@ In camera-primary mode, the secondaries are armed first and the primary is start
 | Disk | 5 s sequential write + fsync on the target folder | "needs 96 MB/s, sustains 410 — OK" |
 | Encoder | saved speed table × total pixel rate, per CPU preset and GPU encoder | "x265 faster: 1.1× real time for 3 cams — insufficient; NVENC 4.8× — OK" |
 | **Verify** | decode + PSNR + MD5 throughput from `--bench` per codec × total fps | "verification needs 2.1 cores, 1.4 free after encoding — backlog grows ~40 GB/h" |
-| GPU sessions | live N-session probe (phase 5) | "NVENC allows 3 sessions; camera 4 will use CPU" |
+| GPU sessions | live N-session probe (Phase 1) | "NVENC allows 3 sessions; camera 4 will use CPU" |
 | RAM | MemAvailable ∧ cgroup limit / GlobalMemoryStatusEx / psutil | "share 180 MB ≥ min 64 MB — OK" |
 | CPU | encode threads + verify + acquisition MD5 vs physical cores | |
 
@@ -836,11 +857,54 @@ The dialog lists what to change: resolution, ROI, H.264 instead of H.265, a GPU 
   - runs `check` on the destination;
   - marks the source `offloaded_verified`;
   - deletes the source only with `--delete-source`, after a verified copy.
-- **Schedules** (post-MVP): `recorder record --profile P --start-at 19:00 --stop-at 07:00 --repeat daily`.
+- **Schedules** (Phase 2): `recorder record --profile P --start-at 19:00 --stop-at 07:00 --repeat daily`.
   - A GUI "arm schedule" keeps the PC awake and runs the pre-flight 5 minutes before the start.
   - A missed start is logged as an error.
 - **Optional alerts** on error: desktop notification, webhook or SMTP; off by default.
 - **Self-check warnings** for pending OS updates and reboot policy (Windows Update active hours, unattended-upgrades).
+
+### 7.7 Recording duration
+
+Owner decision (2026-12-02). Every recording has a duration mode, set per independent camera or per synced
+group, saved in the profile and written to `session.json`:
+
+- **Free run** (a duration mode; independent of the `free-run` clock mode in §6.1, which only says what times the
+  frames — any clock mode can use either duration mode). It records until STOP, a scheduled stop (Phase 2), or the clean stop at the disk reserve.
+  There is no time limit; `rotate_every` (§7.6) is recommended for long runs.
+- **Fixed duration.** Any value from 1 s to **24:00:00** (HH:MM:SS). Values above 24 h are refused in the
+  UI, the profile validator and `recorder record`.
+- **Default for new profiles:** a fixed 05:00:00, as v5.4's first-run safety stop did, until the owner
+  chooses otherwise.
+
+**How it works.**
+
+- **Frame-exact stop.** A fixed duration ends on the first frame whose camera time reaches start +
+  duration. The host-clock check stays only as a backup while a camera is disconnected, as in v5.4
+  (`check_max_duration`). The stop reason (`duration_reached`, `user`, `disk_reserve`, `shutdown`, …) is
+  recorded.
+- **Independent and clock-shared cameras** each count the duration from their own first recorded frame (after the
+  armed state, for `start_stop_in`), on their own camera clock; RECORD ALL does not make their stops simultaneous.
+- **Synced groups** have one duration for the whole group. With a sync device, the device stops after exactly
+  round(duration × programmed rate) pulses, so every member ends on the same pulse index. In camera-primary mode
+  the primary's camera time decides, and the secondaries stop when its pulses stop. With an external clock we
+  cannot stop, the group stops on the first shared pulse_index whose time on the reference camera reaches the duration; without
+  a shared pulse_index (§6.2), each camera stops on its own clock and `check` reports the stop skew.
+- **Rotation** (§7.6) never resets the duration: a fixed duration spans every rotated file of one recording.
+- **Pre-flight.**
+  - *Fixed durations:* disk and RAM are sized for the chosen duration, and hard refusal rule (c) in §7.3
+    applies (it is lifted only by a configured verified offload with source deletion that the planner shows keeps up).
+  - *Free run:* the planner shows the estimated time until the disk reserve is reached. That is a warning,
+    never a refusal.
+- **Clean stop at the disk reserve** (free run and fixed duration alike). The reserve is one chunk plus the RAW
+  backlog, recomputed per chunk and per volume. When free space falls to it, every recording writing to that
+  volume stops cleanly at a frame boundary (a synced group stops together, §6.6), then finishes encoding and
+  verification and joins. It is logged as `disk_reserve`, not as a loss. This replaces v5.4's "disk full: the
+  writer keeps retrying" behaviour (v5.4 user guide, failure table). The retry-while-buffering path stays only
+  as a fallback when space vanishes faster than the reserve check (e.g. another program fills the disk); frames
+  lost there are counted with cause `disk_full`. The fault suite (§12.2) tests both paths, and the "What changed
+  for v5.4 users" page (§10.4) states the change.
+- **v5.4 compatibility.** In v5.4, `00:00:00` silently meant "no limit". The new UI makes free run an
+  explicit choice, and the settings import maps v5.4's `max_duration` to fixed or free run accordingly.
 
 ---
 
@@ -911,9 +975,8 @@ The comparison that led to the decision:
 
 **Consequences of the decision.**
 
-- The Tk UI is kept only until the Qt UI replaces it. Phases 0a–4 change Tk only where they must, such as
-  the generated Advanced panel in phase 2.
-- The minimal multi-camera tiles in phase 5 are the first slice of the final Qt GUI.
+- The Tk UI is kept only until Phase 1's Qt GUI replaces it, within the same release.
+- Phase 1 builds the Record view, Setup essentials, the generated Advanced panel and the model library window in Qt; Phase 2 completes Diagnostics, test buttons and accessibility.
 - The camera model library window (§5.6) is Qt from the start.
 - Only LGPL modules (PySide6-Essentials) are allowed; GPL/commercial Qt add-ons are banned. Charts use
   pyqtgraph (MIT).
@@ -974,10 +1037,10 @@ Frames still in RAM at a forced stop are **counted as lost, never silently dropp
 
 - **GPU encoders.** **VAAPI** (Intel/AMD Linux) and **VideoToolbox** (macOS) go behind the existing probe → encode → decode → verify gate.
   - VideoToolbox is compiled into the encoder list but stays unverified until a Mac user runs `self-check`. It is not part of any exit criterion.
-  - The NVENC N-session probe arrives in phase 5.
+  - The NVENC N-session probe is part of Phase 1 (multi-camera).
 - **ffmpeg discovery order:** explicit setting or `IMAGEIO_FFMPEG_EXE` → bundled imageio-ffmpeg → system. ffprobe is never required. On macOS, a SIGKILL of the bundled binary is detected and the fix is printed.
 - **Pin bump: imageio-ffmpeg 0.6.0 → 0.8.2** (ffmpeg 7.1 → 9.0.2 on both Windows and Linux).
-  - This is a separate release item (1 pw), done after re-qualifying with `--bench` and the PSNR/bias gate on real footage.
+  - This is a separate Phase 2 work item (1 pw, §13.2 Encoders), done after re-qualifying with `--bench` and the PSNR/bias gate on real footage.
   - The join key carries the ffmpeg version (§7.2).
 - **Latent bugs to fix:**
   - a version-aware `-fps_mode` / `-vsync` in the GPU probe and the bench;
@@ -1028,7 +1091,7 @@ by this work.
 **Subcommands:**
 
 - `self-check [--cameras N]`
-- `record --profile`
+- `record --profile P [--duration HH:MM:SS | --free-run]` (overrides the profile's duration mode; values above 24:00:00 are refused, §7.7)
 - `recover`
 - `check`
 - `align`
@@ -1040,7 +1103,7 @@ by this work.
 - `flash`
 - `doctor linux|flir|macos`
 
-**v5.4 compatibility.** The legacy flags `--self-check`, `--recover <dir> [--mixed …]`, `--timing-report` and `--bench` remain aliases for all of v6.x. Each prints a one-line deprecation note, and golden CLI tests cover them.
+**v5.4 compatibility.** The legacy flags `--self-check`, `--recover <dir> [--mixed …]`, `--timing-report` and `--bench` remain aliases until the owner decides to drop them. Each prints a one-line deprecation note, and golden CLI tests cover them.
 
 ### 10.3 pip from a local clone
 
@@ -1059,7 +1122,7 @@ recorder
 |---|---|
 | `basler` | pypylon |
 | `genicam` | harvesters, genicam |
-| `gui` | PySide6-Essentials (the interim Tk UI, retired in phase 8, needs no extra) |
+| `gui` | PySide6-Essentials (the interim Tk UI, replaced in Phase 1, needs no extra) |
 | `linux` | jeepney |
 | `nwb` | pynwb, neuroconv (pinned) |
 | `dev` | test and build tools |
@@ -1082,7 +1145,7 @@ recorder
 
 ### 10.5 One source of truth for three routes
 
-- **Version:** one literal.
+- **Version:** one literal, `__version__ = "0.1"` at the start of Phase 1. **It is bumped only when the owner asks** — never automatically by a phase, release or tool. Builds with the same version are told apart by a build id (git commit hash plus a dirty flag) stored next to the version in `session.json`, `.camdesc.zip` manifests and the About box; the build id is not a version. Recording-format and descriptor `schema_version` numbers are separate and follow their own rules (§11).
 - **Dependencies:** pyproject ranges, plus lock files generated by `uv pip compile`: per platform for the portable builds, and an extra Python 3.10 / NumPy < 2 lock for PySpin.
 - **Portable build:**
   - `build_portable.ps1` **installs the built wheel** into the runtime;
@@ -1121,12 +1184,12 @@ GPL-only, AGPL, non-commercial or unknown licences.
 
 | Area | Standard | Our use |
 |---|---|---|
-| Camera features | GenICam SFNC + PFNC (versions pinned in 3a) | backend vocabulary; each recording stores DeviceSFNCVersion, TL/producer and SDK versions. GenDC/multi-part: out of scope |
+| Camera features | GenICam SFNC + PFNC (versions pinned in Phase 1, driver contract) | backend vocabulary; each recording stores DeviceSFNCVersion, TL/producer and SDK versions. GenDC/multi-part: out of scope |
 | NWB | **NWB ≥ 2.9**: `ImageSeries` with `external_file`, `format="external"`, relative paths, `starting_frame` ([0] for joined files; cumulative only when referencing chunks), per-frame `timestamps`; `DeviceModel` per camera model + `Device` per camera (serial, fw, SDK, interface); sync device as a `Device` | `export-nwb --timebase {host-utc \| camera:<serial> \| daq:<alignment.json>}` — default daq if an alignment exists, else host-utc; mapping + residuals stored; per-camera `frame_metadata` DynamicTable; TTL/sync edges via ndx-events; alignment.json + summary embedded; shipped `RecorderVideoInterface` subclassing neuroconv's `ExternalVideoInterface` and calling `set_aligned_timestamps` |
 | Archive | nwbinspector (with `[video]`) accepts H.264/VP8/VP9/AV1 and FFV1; **HEVC is a best-practice violation** [BENCH/CI: confirm] | "archive" profile (H.264 or FFV1); `export-nwb --archive` transcodes HEVC with a re-run PSNR gate; otherwise the codec warning is recorded. MIXED files are transcoded or referenced by verified segments |
 | BIDS | BEP 047 (proposed) | no commitment until merged; re-check each release |
 | Timing in video | container keeps the exact 1/fps grid (deterministic join/verify); true timing in CSV, NWB, optional mkvmerge v2 remux | in-stream SEI timestamps rejected for v6 (no ffmpeg CLI path) |
-| Metadata | JSON Schema 2020-12; `$schema` + `schema_version` (SemVer) in every JSON; schemas shipped with stable `$id` | readers accept all majors ≤ current; no `schema_version` = 0.x via legacy adapter; `check` validates |
+| Metadata | JSON Schema 2020-12; `$schema` + `schema_version` (SemVer) in every JSON; schemas shipped with stable `$id` | readers accept all majors ≤ current; no `schema_version` = 0.x (v5.4 data) via legacy adapter; new files start at `schema_version` 1.0.0; the app version (0.1, §10.5) is unrelated; `check` validates |
 | Logs | human log + **`events.jsonl`** (OTel-log-model-style keys: time_unix_nano, severity_text, body, attributes{camera_serial, session_id, component, event}); stable event catalogue | Diagnostics and `check` read events.jsonl, never the human log; no OTel SDK dependency |
 | Config | TOML profiles validated by the settings schema | |
 | Packaging | PEP 517/621, entry points, platformdirs, importlib.resources | |
@@ -1168,71 +1231,101 @@ GPL-only, AGPL, non-commercial or unknown licences.
    - the 4-count audit must pass on both;
    - timestamp residuals are reported against each pack's `edge_res_us`.
 6. **High-speed check:** a 500 fps ROI burst for 60 s on 2 cameras with RP2040 — 0 loss and verification passes. Record the measured maximum fps per tested PC.
-7. **Soak:** 8 h per Tier-1 platform per release, with `recorder check` passing.
 
 ---
 
-## 13. Roadmap
+## 13. Roadmap: two phases
 
-### 13.1 Phases, effort, dependencies
+Owner decision (2026-12-02): the work is done in **two large, merged developments**, not many small
+phases. Each phase is one development and **one release**. Inside a phase the work streams are built
+together; only a few hard dependencies fix their order (marked "first" / "after").
 
-The phases run **sequentially for one developer**; the dependencies show what could overlap with more people. No phase ships anything that weakens a v5.4 guarantee.
+The lab keeps using v5.4 throughout, and the new recorder installs side by side (§10.4). That is what makes
+two big releases safe: nothing in the lab depends on an intermediate release.
 
-| Phase | Content | pw | Needs |
-|---|---|---|---|
-| **0a Foundations** | repo initialised 2026-12-02 (v5.4 baseline commit, docs, BSD-3 licence); GitHub remote + CI; pyproject + src layout + shim; portable build installs the wheel; legacy CLI aliases; platformdirs + settings import; lazy GUI imports; headless OpenCV; `fakepylon` + CAMEMU golden suite; injectable clock/threads; fault suite; `node()` → `IsAvailable` audit; `schema_version` + legacy adapter; `events.jsonl`; CI | 6–7 | – |
-| **1 Linux core** | platform services (§9.2) with honest status; shutdown accounting (§9.3); ffmpeg discovery; Linux self-check + `doctor linux`; udev/usbfs; install docs (Win/Linux/macOS); VAAPI if a VAAPI test machine exists (+2) | 5–6 (+2) | 0a |
-| **1b ffmpeg pin bump** | 0.6.0 → 0.8.2 with re-qualification; ffmpeg version in join key | 1 | 0a |
-| **2 Settings schema + profiles** | schema, TOML profiles, generated Advanced panel (Tk) | 4 | 0a |
-| **2b Controller extraction** | session lifecycle, encoder ownership, recovery scan, decision policy (GUI + headless implementations), power hooks, status snapshots → `controller/`; `recorder record --profile`; recording lock (§7.4) | 3–4 | 2 |
-| **3a Driver contract + model library core** | CameraDriver + basler + fake; capability-driven audits; conformance suite; config snapshots; **camera model descriptors (§5.6)**: schema, dialect presets, matching, probe (both tiers), record battery R1–R8, `recorder models` CLI, built-in a2A2048-114umBAS descriptor; `CAMERA_MODEL` constants replaced by descriptors | 7–9 | 2b |
-| **3b More vendors** | genicam (first exit: owner's Basler via GenTL) + optional flir; FLIR dialect presets and descriptors. **FLIR part gated on the deferred FLIR `.cti` check** (the genicam route with Basler's producer is not) | 4–5 | 3a |
-| **3c Pixel formats** | Mono10/12/16, Bayer, RGB through pool/encode/verify/preview | 3–4 | 3a |
-| **4 Camera I/O + external clock** | line roles + budget, exposure_out, LineStatusAll, counters, events, external mode, pulse_index accounting (§6.5); model-library sync tests S1–S3 | 4–5 | 3a, bench items |
-| **5 Multi-camera** | CameraSession ×N, EncodeService invariants, RAM accounting, capacity planner, session layout + recursive recovery, failure isolation, frame-tap interface, `rotate_every`, minimal tiles UI **in Qt** (first slice of the final GUI); **camera model library window, unknown-model flow, same-vendor compatibility matrix**; NVENC N-session probe | 10–12 | 3a, 2b |
-| **6 Sync devices** | SyncLink v1 host; **synclink-avr**, then **synclink-rp2040**; synced + camera-primary + clock-shared modes; closed-loop audit; TTL inputs; `start_stop_in` with armed state; `illum_out`; model-library sync tests S4–S6 | 6–7 (+1.5 per extra pack) | 4 (5 for groups) |
-| **7 Alignment + standards** | barcodes/Rsync, `align` + importers, `check` verdicts, NWB export + neuroconv interface, offload, schedules + alerts; sync breakout hardware (+2) | 6–8 (+2) | 6 |
-| **8 GUI completion (Qt)** | Record/Setup/Advanced/Diagnostics, non-modal decisions, test buttons, accessibility; retire the Tk UI | 7–9 | 2, 5 |
-| **9 Distribution** | Setup.exe/portable from the package with **no bundled gyan ffmpeg** (first-run download or BtbN + sources) and **pypylon installed from PyPI** (§10.6); Linux uv tarball; generated `THIRD_PARTY_LICENSES`; licence CI gate; release checklist | 3–4 | all shipped phases |
-| Soaks | 8 h per Tier-1 platform per release | +0.5 each | |
-| **Total** | | **≈ 69–85** (≈ 74–93 with VAAPI, the breakout board, the Teensy/ESP32 packs and one release's soaks) | |
+### 13.1 Phase 1 — Core recorder (≈ 48–59 pw)
 
-### 13.2 Minimum viable path (~42–46 pw)
+Everything the owner's priorities need, in one release:
 
-This path delivers the owner's priorities first. Each step ships.
+- multi-camera, independent and synced;
+- mixed models of one vendor;
+- the serial Arduino trigger;
+- Linux + Windows;
+- pip from a clone;
+- the Qt GUI;
+- free-run or fixed-duration recording up to 24 h.
 
-| Step | Effort | Content | Delivers |
-|---|---|---|---|
-| **MVP-1** | ~18–22 pw | 0a → 2 (only the parts the UI needs) → 2b → 3a (incl. model descriptors, probe, R1–R8, CLI) | pip from clone on Windows; Controller; driver split; any area-scan Basler model in Mono8 via descriptors (added with `recorder models`; the window follows in MVP-2); no behaviour change for the a2A2048 |
-| **MVP-2** | ~11 pw | phase 5, Basler only: independent multi-camera with **mixed Basler models** (each camera on its own descriptor); capacity planner for disk/RAM/encoder/verify/USB; minimal Qt tiles UI; model library window (unknown-model flow + compatibility matrix); `rotate_every`; recording lock + recursive recovery | multi-camera, multi-model (independent) |
-| **MVP-3** | ~8 pw | phase 4 subset (trigger role, external mode, events, pulse_index accounting, Counter audit if [BENCH] passes) + SyncLink v1 subset (HELLO/CFG OUT/IN/ARM/RUN/STOP, P, F) on **synclink-avr** + model-library sync tests S1–S3 (L3 sync scope for trigger_in/exposure_out); synced groups of mixed Basler models; `start_stop_in` with armed state | serial Arduino trigger; synced multi-model groups |
-| **MVP-4** | ~5 pw | phase 1 without VAAPI; soak on dual-boot Ubuntu | Linux |
+| Work stream | Content | pw |
+|---|---|---|
+| **Foundations** (first) | repo (done 2026-12-02); GitHub remote + CI; pyproject + src layout + shim; version `0.1` (§10.5); `recorder` / `recorder-gui` entry points with `self-check`, `recover`, `timing-report`, `bench`, `settings` (§10.2); legacy CLI aliases; platformdirs + settings import; lazy GUI imports; headless OpenCV; ffmpeg latent fixes (§9.4); `fakepylon` + CAMEMU golden suite; injectable clock/threads; fault suite; `node()` → `IsAvailable` audit; `schema_version` + legacy adapter; `events.jsonl`; commit `AUDIT_landscape.md` (§2) | 6–7 |
+| **Settings schema + profiles** | schema, TOML profiles, `recorder settings`; feeds the generated Advanced panel | 3–4 |
+| **Controller extraction** | session lifecycle, encoder ownership, recovery scan, decision policy (GUI + headless), power hooks, status snapshots; `recorder record --profile`; recording lock (§7.4) | 3–4 |
+| **Driver contract + camera model library core** | CameraDriver + basler + fake; conformance suite; capability-driven audits; config snapshots; descriptors (§5.6): schema, dialect presets, matching, probe (both tiers), record tests R1–R8, `recorder models` CLI, built-in a2A2048-114umBAS descriptor | 7–9 |
+| **Multi-camera** (after the driver contract) | CameraSession ×N; EncodeService invariants; RAM accounting; capacity planner; session layout + recursive recovery; failure isolation; frame-tap interface; `rotate_every`; NVENC N-session probe; **mixed Basler models** | 8–10 |
+| **Recording duration** | free run or fixed duration up to 24 h, per camera or per synced group (§7.7) | 0.5 |
+| **Camera I/O + external clock** | §16 bench items 1–5 and 9 (first); line roles + budget; exposure_out; LineStatusAll; counters; events; external mode; pulse_index accounting (§6.5); sync tests S1–S3 | 4–5 |
+| **Sync device (Arduino)** | SyncLink v1 host; `synclink-avr` pack; `recorder flash` with the `firmware_sha256` check (§6.3); synced groups with the §6.6 handshake (mixed Basler models allowed); `start_stop_in` with the armed state | 3–4 |
+| **Linux core** | platform services (§9.2, Windows and Linux columns) with honest status; shutdown accounting (§9.3); ffmpeg discovery; Linux self-check + `doctor linux`; OS-update / reboot-policy self-check warnings (§7.6); udev/usbfs; install docs and the "What changed for v5.4 users" page (§10.4) | 5–6 |
+| **Qt GUI** (replaces Tk) | Record view with camera tiles and per-camera pop-outs; Setup essentials (image, recording, duration, sync roles); generated Advanced panel with the raw node browser (writes behind a warning, §8.1); non-modal decision queue; camera model library window with the unknown-model flow and compatibility matrix | 5–6 |
+| **`recorder check` (single recording)** | COMPLETE and TIMING verdicts with non-zero exit (§2 item 7, §6.5), schema validation | 1 |
+| **Lab build** | pip from clone (Windows, Linux); Windows portable/Setup.exe built from the package, installing side by side with v5.4, for in-lab use (licence notes in §10.6 apply before any outside distribution) | 1 |
+| **Soaks** | 8 h on Windows and on Ubuntu | 1 |
 
-**Deferred until after the MVP:**
+**Hard dependencies inside Phase 1.**
 
-- 3b (genicam/flir), 3c (pixel formats);
-- VAAPI and VideoToolbox, and the ffmpeg pin bump;
-- RP2040/Teensy packs, the closed-loop multi-camera audit, camera-primary and clock-shared modes;
-- barcodes, `align`, importers, NWB, offload, schedules and alerts;
-- the full GUI;
-- macOS;
-- the Linux portable tarball.
+- The golden test suite comes first, before any code moves.
+- The Controller and the driver contract come before multi-camera and the Qt GUI.
+- Camera I/O comes before the sync device.
+
+**Phase 1 exit criteria** (all must pass on the release build):
+
+1. **Behaviour preserved.** Golden equivalence with v5.4 on the a2A2048 (§12.1). Legacy CLI flags still work.
+2. **Multi-camera, independent.** At least 2 cameras (CAMEMU + fake + the real Basler; a second real Basler, ideally another model, when available) record and stop independently. Unplugging one leaves the others untouched. A power cut during a 2-camera session recovers every RAW chunk.
+3. **Triggered recording.** An external pulse source (any Arduino running a fixed-rate sketch, §6.2) gives frames equal to pulses. Injected missed triggers and a 10 s pause give exact `frames_missing` with cause `missed_trigger`, `cfr_ok=False`, and unchanged `measured_fps`.
+4. **Synced group through `synclink-avr`.** The device's pulse count equals each camera's frames, and the first frame of every camera carries the expected counter.
+5. **Recording duration.**
+   - Fixed durations of 10 s, 1 h and 24 h (the 24 h case runs in the fake-driver suite) stop on the frame where camera time reaches the duration.
+   - A free run stops cleanly on STOP and on reaching the disk reserve.
+   - Both produce verified, joined videos.
+6. **Linux.** An 8 h soak on Ubuntu 24.04 (dual-boot on the lab laptop) passes the same verification as Windows.
+7. **Camera model library.** The a2A2048 descriptor reaches L3 record scope and L3 sync scope (S1–S3). An unknown Basler model can record as "provisional" and be added through the window.
+8. **Installs.** pip from a clone works on Windows and Linux. The lab Setup.exe installs next to v5.4 without touching it.
+
+### 13.2 Phase 2 — Extensions and distribution (≈ 23–30 pw; ≈ 30–37 with optional items)
+
+| Work stream | Content | pw |
+|---|---|---|
+| **More vendors** | genicam driver (first test: the owner's Basler via Basler's GenTL producer); optional native PySpin driver with `recorder doctor flir`; the Python 3.10 + NumPy < 2 lock file and the golden suite on it (§9.5); FLIR dialect presets and descriptors. The FLIR part waits for the deferred `.cti` check | 4–5 |
+| **Pixel formats** | Mono10/12/16, Bayer, RGB through pool, encode, verify and preview | 3–4 |
+| **Encoders** | ffmpeg pin bump 0.6.0 → 0.8.2 with re-qualification (ffmpeg version in the join key); VAAPI (+2, needs a VAAPI test machine); VideoToolbox, compiled in but unverified without a Mac | 1 (+2) |
+| **More sync** | `synclink-rp2040` reference pack (+ Teensy/ESP32 at 1.5 each, optional); camera-primary and clock-shared modes; synced groups and independent cameras mixed in one session (§7.1); closed-loop exposure-feedback audit on N cameras; TTL inputs; `illum_out`; sync tests S4–S6 | 3–4 (+3) |
+| **Alignment + standards** | barcodes/Rsync; `align` + importers; `check` SYNCED and cross-camera verdicts; NWB export + neuroconv interface + `export-nwb --archive` and the "archive" recording preset (§11); offload; schedules + alerts; sync breakout board (+2) | 5–7 (+2) |
+| **GUI completion** | Diagnostics view and gauges; Setup test buttons; accessibility; MJPEG tap viewer (optional) | 3–4 |
+| **Distribution** | public-ready builds per §10.6: no bundled gyan ffmpeg (first-run download or BtbN + sources), pypylon installed from PyPI, generated `THIRD_PARTY_LICENSES`, licence CI gate; Linux uv tarball; macOS best-effort: §9.2 macOS services, `doctor macos`, bundled-ffmpeg SIGKILL detection with the codesign hint, pip docs; release checklist | 3–4 |
+| **Soaks** | 8 h on Windows and on Ubuntu | 1 |
+
+**Phase 2 exit criteria:**
+
+1. **genicam driver.** It records the owner's Basler. When a FLIR BFS is available, it is qualified to L3 record scope.
+2. **Pixel formats.** A golden case per pixel format passes verification.
+3. **Hardware-in-the-loop with the RP2040.** The 4-count audit passes for 1 h with forced faults.
+4. **Clock-shared mode.** Two cameras started 10 min apart agree on `pulse_index`.
+5. **Alignment.** `align` maps a 1 h DAQ recording of our signals to less than one frame of residual. The NWB export passes nwbinspector.
+6. **Distribution.** The public Setup.exe/zip contain no gyan ffmpeg and no pypylon, and pass self-check after first-run setup.
+7. **High speed.** A 500 fps ROI burst for 60 s on 2 cameras with the RP2040 loses 0 frames and passes verification; the measured maximum fps per tested PC is recorded (§12.6).
+
+**Totals.** Phase 1 ≈ 48–59 pw. Phase 2 ≈ 23–30 pw, or ≈ 30–37 with optional items. All together ≈ 71–89, or ≈ 78–96 with optional items.
 
 ### 13.3 Exit tests with current hardware → full exit when hardware arrives
 
 | Phase | Exit possible now | Full exit needs |
 |---|---|---|
-| 0a | Windows laptop + 1 Basler + CAMEMU; local repo at `D:\Github_clone\camrec`; portable zip/Setup.exe from the package pass CHECK + 10 min real recording | GitHub repo for CI |
-| 1 | dual-boot/live-USB Ubuntu 24.04 on the same laptop, 8 h soak | dedicated Ubuntu PC for the Tier-1 claim |
-| 3b | genicam driver records the owner's Basler | FLIR BFS (borrowed) |
-| 4 | "external clock" = any Arduino running a 10-line fixed-rate sketch with no protocol (the §6.2 `external` mode: a pulse source we do not talk to) | – |
-| 5 | N cameras via CAMEMU + fake + 1 real Basler; power-cut test on a 2-camera session | a 2nd Basler camera (any model with an L2+ descriptor after 3a; ideally a different model, to exercise R11) for 2–4 cameras × 8 h |
-| 6 | Uno + RP2040 HIL bench | Teensy for its pack |
-| 7 | CSV/NPY importer with an RP2040 acting as "DAQ" | lab sample files for Open Ephys / SpikeGLX / Intan |
+| 1 | Windows laptop + 1 Basler + CAMEMU + fake; any Arduino (fixed-rate sketch and `synclink-avr`); dual-boot Ubuntu 24.04 for the Linux soak | GitHub repo for CI; a 2nd Basler (ideally another model, R11) for 2–4 real cameras × 8 h; a dedicated Ubuntu PC for the Tier-1 claim |
+| 2 | genicam on the owner's Basler; RP2040 HIL bench; CSV/NPY importer with an RP2040 acting as "DAQ" | FLIR BFS (borrowed); Teensy for its pack; lab sample files for Open Ephys / SpikeGLX / Intan |
 
 ### 13.4 Scope triage
 
-**In v6:** everything listed in §13.1.
+**In v6:** everything listed in §13.1 (Phase 1) and §13.2 (Phase 2).
 
 **Out of scope for v6** (decision recorded here):
 
@@ -1251,18 +1344,18 @@ This path delivers the owner's priorities first. Each step ships.
 
 | Risk | Mitigation |
 |---|---|
-| Refactoring a 7,172-line file with no tests breaks a guarantee silently | 0a golden + fault suites before any move; conformance suite at 3a |
-| Triggered modes undercount loss or mistime video | §6.5 pulse_index accounting + phase-4 exit: injected misses and a 10 s pause give exact `frames_missing`, `cfr_ok=False`, unchanged `measured_fps` |
+| Refactoring a 7,172-line file with no tests breaks a guarantee silently | golden + fault suites first in Phase 1, before any code moves; driver conformance suite together with the driver contract (Phase 1) |
+| Triggered modes undercount loss or mistime video | §6.5 pulse_index accounting + Phase 1 exit criterion 3: injected misses and a 10 s pause give exact `frames_missing`, `cfr_ok=False`, unchanged `measured_fps` |
 | Multi-camera breaks recovery or encoder invariants | §7.2 invariants, §7.4 locks, §7.5 recursive discovery, each with a named fault test |
 | Linux page cache / overcommit / OOM / logind limits | MemAvailable+cgroup cap; pre-fault + mlock with honest degraded status; shutdown accounting; 8 h soak gate |
-| ffmpeg 7.1 → 9.0.2 changes output | separate release item; `--bench` + PSNR gate; version in join key |
+| ffmpeg 7.1 → 9.0.2 changes output | separate Phase 2 work item; `--bench` + PSNR gate; version in join key |
 | PySpin's Python/NumPy constraints | GenTL route preferred (pending `.cti` check); second lock file in CI |
-| Basler docs contradictory on CounterValue; electrical details unknown | §16 bench list at the start of phase 4; drivers read enums at runtime; sync-device F log as primary pulse source |
+| Basler docs contradictory on CounterValue; electrical details unknown | §16 bench list before the camera I/O work in Phase 1; drivers read enums at runtime; sync-device F log as primary pulse source |
 | Damaged boards from wrong voltage | wizard-enforced line budget and wiring rules; buffered breakout; 3.3 V-only warnings for RP2040/Teensy/ESP32/FLIR Line3 |
 | No Mac, FLIR, 2nd camera, Linux PC | §13.3 interim exits; macOS best-effort |
 | Licence breach in bundled builds (GPL ffmpeg source, pylon EULA, Qt LGPL) | default builds ship neither gyan ffmpeg nor pypylon; generated `THIRD_PARTY_LICENSES`; CI licence gate; contributor rules in LICENSING.md |
 | A wrong or imported camera descriptor corrupts timing or damages hardware | runtime invariants every session; electrical values never guessed; imported sync scope capped at L2; descriptor hash stored per recording (§5.6) |
-| Scope | MVP path; every phase ships; owner can stop after any phase |
+| Two large releases: problems surface late | fixed internal order (golden suite first); CI and the fault suite run on every commit; the lab keeps v5.4 side by side until Phase 1 passes its exit criteria |
 
 ---
 
@@ -1278,8 +1371,12 @@ This path delivers the owner's priorities first. Each step ships.
 | 4 | Repository | new repo at `D:\Github_clone\camrec`, hosted on **GitHub**. The v5.4 lab copy stays as it is for current use |
 | 5 | DAQ role | **recorder of our signals** only (§1) |
 | 6 | Vendors per session | one vendor per session; mixed models of that vendor supported (R11, §5.6) |
-| 7 | Camera support | camera model library with a user-facing window (R10, §5.6), covering every area-scan model of both vendors. **Owner to confirm** the exclusions in §5.6 (line-scan (Basler racer/racer 2), embedded BCON/MIPI/GMSL, Camera Link, and 3D/ToF multi-part (Basler blaze)); Mono8-only is temporary until phase 3c |
-| 8 | FLIR `.cti` check | **deferred**; it gates phase 3b only |
+| 7 | Camera support | camera model library with a user-facing window (R10, §5.6), covering every area-scan model of both vendors. Exclusions as in decision 9; Mono8-only is temporary until the Phase 2 pixel-format work |
+| 8 | FLIR `.cti` check | **deferred**; it gates the FLIR part of Phase 2 only |
+| 9 | Camera-type exclusions | **confirmed**: line-scan, embedded BCON/MIPI/GMSL, Camera Link, 3D/ToF (§5.6) |
+| 10 | Version | **0.1**, bumped only when the owner asks (§10.5) |
+| 11 | Recording duration | free run, or any fixed duration up to 24 h (§7.7) |
+| 12 | Roadmap shape | **two phases**, each a large merged development and one release (§13) |
 
 **Still open:**
 
@@ -1299,11 +1396,11 @@ This path delivers the owner's priorities first. Each step ships.
    - an RP2040 Pico (and the lab's Arduino Uno);
    - a USB3 PCIe card with several controllers;
    - 74LVC1G17 / 74HCT244 buffers and resistors for the bench.
-6. **GitHub repository**: the owner or organisation, and creating it. This is needed for CI in phase 0a.
+6. **GitHub repository**: the owner or organisation, and creating it. This is needed for CI in Phase 1.
 
 ---
 
-## 16. Bench verification list (start of phase 4 unless noted)
+## 16. Bench verification list (in Phase 1, before the camera I/O work, unless noted)
 
 On the a2A2048-114umBAS (repeat on a FLIR BFS when available):
 
@@ -1312,15 +1409,15 @@ On the a2A2048-114umBAS (repeat on a FLIR BFS when available):
 3. `LineStatusAll` sampling instant; inverter behaviour; are output lines visible?
 4. GPIO input low-level sink current; GPIO output polarity during `ExposureActive`; internal pull-up rail.
 5. Minimum reliable pulse width on Line1 (opto) and Line2/3 (GPIO).
-6. Does the pypylon wheel contain Basler's GenTL producer (`.cti`) on Windows/Linux? (phase 3b)
-7. USB vendor IDs for the udev rule (Basler 2676, FLIR 1e10). (phase 1)
-8. RP2040 PIO capture design: resolution, SM budget, DMA timestamping. (phase 6)
-9. `PYLON_CAMEMU`: chunk and trigger emulation coverage; Mono12/16 support. (phase 0a/3c)
-10. nwbinspector's codec check behaviour on HEVC. (phase 7, CI)
+6. Does the pypylon wheel contain Basler's GenTL producer (`.cti`) on Windows/Linux? (Phase 2)
+7. USB vendor IDs for the udev rule (Basler 2676, FLIR 1e10). (Phase 1, Linux core)
+8. RP2040 PIO capture design: resolution, SM budget, DMA timestamping. (Phase 2)
+9. `PYLON_CAMEMU`: chunk and trigger emulation coverage; Mono12/16 support. (Phase 1 / Phase 2 pixel formats)
+10. nwbinspector's codec check behaviour on HEVC. (Phase 2, CI)
 
 ---
 
-## Appendix A — Review provenance (rev 1 → rev 2)
+## Appendix A — Review provenance (rev 1 → rev 2; phase names below are rev 1's and are superseded by the two-phase roadmap in §13)
 
 **Accepted:**
 
@@ -1342,7 +1439,7 @@ On the a2A2048-114umBAS (repeat on a FLIR BFS when available):
   - gui-script as a blocker;
   - wheel resources as a blocker.
 - **Rejected for now:**
-  - making "disk cannot hold the duration" a warning now. It becomes one only together with rotation and offload.
+  - making "disk cannot hold the duration" a warning now. Since rev 4 it applies to fixed durations only; a free run stops cleanly at the disk reserve instead (§7.3, §7.7).
 - **Out of v6 scope:**
   - a localhost control API, which also adds attack surface;
   - a Harp build option.
