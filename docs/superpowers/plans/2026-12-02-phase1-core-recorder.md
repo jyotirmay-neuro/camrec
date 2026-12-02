@@ -72,11 +72,11 @@ copied v5.4 into `src/camrec/testing/legacy/v54.py`; do T2 step 1 first).
 **Turns green:** `test_p1_packaging.py::{test_version_is_0_1, test_cli_version, test_pyproject_metadata,
 test_core_imports_are_gui_free, test_shim_runs_new_cli, test_settings_and_logs_go_to_user_dirs}`.
 
-- [ ] **Step 1: Unit tests first** in `tests/unit/test_cli.py`: `--version` output; unknown subcommand exits 2;
+- [x] **Step 1: Unit tests first** in `tests/unit/test_cli.py`: `--version` output; unknown subcommand exits 2;
   each legacy flag maps to its subcommand and writes "deprecated" to stderr; `paths.settings_file()` honours
   `CAMREC_CONFIG_DIR` and `CAMREC_PORTABLE`.
-- [ ] **Step 2: Run** `py -m pytest tests/unit/test_cli.py -q` → FAIL (no package).
-- [ ] **Step 3: Implement** `pyproject.toml`:
+- [x] **Step 2: Run** `py -m pytest tests/unit/test_cli.py -q` → FAIL (no package).
+- [x] **Step 3: Implement** `pyproject.toml`:
   `[project] name="camrec"`, `dynamic=["version"]`, `requires-python=">=3.10"`, `license="BSD-3-Clause"`,
   `license-files=["LICENSE"]`, deps (numpy>=1.26,<3; opencv-python-headless>=4.11,<6; imageio-ffmpeg; platformdirs;
   psutil; tomlkit; tomli; jsonschema; pyserial), extras `basler=["pypylon"]`, `gui=["PySide6-Essentials"]`,
@@ -84,11 +84,13 @@ test_core_imports_are_gui_free, test_shim_runs_new_cli, test_settings_and_logs_g
   `[project.scripts] camrec="camrec.cli:main"`; `[project.gui-scripts] camrec-gui="camrec.ui.app:main"`;
   `[tool.hatch.version] path="src/camrec/__init__.py"`; build backend `hatchling>=1.27`.
   CLI with subcommand stubs that exit 3 ("not implemented") so later tasks fill them in.
-- [ ] **Step 4: Run** unit tests + the listed acceptance tests → PASS.
-- [ ] **Step 5: CI** `.github/workflows/ci.yml`: matrix windows-latest / ubuntu-24.04, Python 3.12, `uv venv`,
+- [x] **Step 4: Run** unit tests + the listed acceptance tests → PASS.
+- [x] **Step 5: CI** `.github/workflows/ci.yml`: matrix windows-latest / ubuntu-24.04, Python 3.12, `uv venv`,
   `uv pip install -e ".[dev,gui,basler]"`, `pytest tests/unit` (blocking),
   `pytest tests/acceptance -m "phase1 and not slow"` with `continue-on-error: true` until T17.
-- [ ] **Step 6: Commit + push**: `feat: package skeleton, CLI and CI`.
+- [x] **Step 6: Commit + push**: `feat: package skeleton, CLI and CI`.
+
+**Status:** done 2026-12-02 (commit 8e3db8c, CI green on Windows + Ubuntu). `test_core_imports_are_gui_free[camrec.controller]` turns green with Task 6.
 
 **Done when:** `uv pip install -e .` works on Windows and Linux CI; listed tests green.
 
