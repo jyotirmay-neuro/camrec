@@ -1,0 +1,21 @@
+# build output
+dist/
+build/
+*.egg-info/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+# per-PC state written by the recorder
+recorder_settings.json
+logs/
+*.log
+# recordings / scratch data
+recordings/
+*.raw
+*.mkv
+*.mp4
+# tools
+.pytest_cache/
+.ruff_cache/
+.code-graph/

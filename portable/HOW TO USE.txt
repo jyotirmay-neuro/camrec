@@ -1,0 +1,107 @@
+BASLER IR RECORDER - HOW TO USE
+===============================
+
+FIRST TIME ON A NEW PC
+----------------------
+1. The PC needs the Basler camera USB driver.
+   If "pylon Viewer" is installed on the PC, the driver is already there.
+   If not: install "Basler pylon Software Suite" (from a USB stick).
+2. EITHER double-click "BaslerRecorder_Setup.exe" (click-install: shortcuts,
+   Start menu, uninstall in "Apps & features"; no administrator rights needed;
+   if Windows says "Windows protected your PC", click "More info" -> "Run anyway"),
+   OR copy this whole "BaslerRecorder" folder onto the PC, e.g. to D:\BaslerRecorder
+   (portable: nothing is installed). Do NOT run it from the USB stick or from
+   inside the zip file.
+3. Plug in the camera (blue USB3 port on the PC itself, no USB hub).
+4. Double-click "CHECK this PC.bat". The lines "ffmpeg" and "camera" must say [ OK ].
+   The last line must say "RESULT: OK".
+   It also measures how fast this PC converts video (1-2 minutes) and remembers it.
+   Run it again after copying the folder to another PC.
+5. Optional: double-click "Create desktop shortcut.bat".
+
+
+UPDATING A PC THAT ALREADY HAS THE RECORDER
+-------------------------------------------
+Just run the new "BaslerRecorder_Setup.exe". It REMOVES the version already on
+the PC first and then installs the new one, so nothing of the old version is
+left behind. Kept: the PC's settings (measured encoder speed, chosen folder)
+and its logs. Your RECORDINGS are never touched - they live in the folder you
+chose in the program, not in the install folder.
+Close the recorder before updating (let it finish converting its videos).
+
+If the recorder was copied onto the PC as a folder (the portable way), delete
+that old folder and copy the new one over - or run the Setup.exe once and use
+that from then on.
+
+
+EVERY RECORDING
+---------------
+1. Start the program (desktop shortcut, or "START Basler Recorder.bat").
+   The camera connects and the live picture appears by itself (about 5 s).
+2. Folder: where the videos go. Pick a big drive. It is remembered.
+3. Name: e.g. the animal ID. Each recording gets its own folder with date + time.
+4. Video: "H.265" is the default (small files, every frame kept, picture checked
+   frame by frame). "H.264" plays everywhere and is faster on a slow PC.
+   "FFV1" is exact to the last bit but VERY large (hundreds of GB for 8 h).
+   Encoder: "Auto" (default) uses the graphics chip (GPU) when the CPU is too
+   slow. The GPU is only used if it passed a test on this PC (the line next to
+   it says "GPU ready: ..."). "CPU only" never uses the GPU.
+   Resolution: "Half" is the default and recommended.
+   To see the picture big: click POP OUT above the picture (own window; F11 = full
+   screen, Esc = back). It has START / STOP RECORDING too.
+   To record only the arena: click DRAW ROI ON LIVE VIEW, drag a box (a magnifier
+   helps with the corners; the numbers x y w h can be corrected by typing), then
+   click APPLY ROI.
+   Brightness is FIXED: the camera never adjusts itself. If the picture is too
+   dark, raise Exposure (or Gain) and click Apply. RED areas in the live view are
+   too bright (clipped) - lower Exposure until they are gone.
+   "View brightness" (above the picture) only brightens the SCREEN, to see a dark
+   arena better. It never changes the recording.
+5. Click START RECORDING. The status says RECORDING.
+   If the program says this PC is too slow for the chosen Video setting, nothing
+   is lost: frames are saved first and converted later, but that needs disk space.
+   It tells you how much, and refuses to start if the disk is too small.
+6. Click STOP RECORDING, or it stops by itself at "Max duration".
+7. Leave the program open until the status shows "waiting 0" (videos finished
+   and joined into one file). If you close it earlier, nothing is lost: the next
+   time the program starts it finishes the videos by itself.
+
+
+IF SOMETHING GOES WRONG
+-----------------------
+- A RED BAR at the top says what is wrong and what to do.
+- Camera unplugged by accident: plug it back in. Recording continues by itself.
+- PC crashed / power cut: start the program again. Unfinished videos are
+  finished automatically.
+- "LOST frames" is above 0: note the number. The details (when, how many) are in
+  events.csv inside the recording folder.
+- A window "GPU encoding failed - your decision" appears: the frames are safe.
+  Choose "Use the CPU for the rest" to get one video for the whole recording
+  (its name then ends in _MIXED-ENCODERS and a READ ME file explains which
+  frames came from which encoder). While recording, if nobody answers within
+  3 minutes, the CPU is used automatically so the disk cannot fill.
+- Program does not start: double-click "CHECK this PC.bat" and send a photo of it.
+
+
+YOUR VIDEOS
+-----------
+When everything is finished, each recording folder contains ONE video:
+  <name>_<date>_<time>.mp4   (H.265 / H.264; .mkv for FFV1)
+  <name>_<date>_<time>_metadata.csv = exact time of every frame
+  (column session_frame_index = frame number in the video,
+   column encoder = which encoder made that frame).
+  If the GPU failed during the recording: <name>_<date>_<time>_MIXED-ENCODERS.mp4
+  plus "MIXED-ENCODERS - READ ME.txt".
+Play it with VLC, open it in EthoVision, DeepLabCut, SLEAP, BORIS ...
+While recording, the video is kept in 5-minute parts (chunk_00000.mkv, ...);
+they are joined into the one file at the end and then removed.
+Do NOT delete a folder called "raw_staging": it holds frames that are not yet
+converted. It disappears by itself when everything is finished.
+
+Before a long recording: plug in the laptop charger, and pause Windows Update
+(Settings > Windows Update > Pause) so the PC does not restart by itself.
+The program stops the PC from going to sleep by itself while recording (also with
+the screen locked - locking is fine) and holds a shutdown/restart with "Recording
+in progress". It CANNOT stop these, so avoid them: closing the laptop LID (unless
+Power Options says "When I close the lid: Do nothing"), the power button,
+Start > Sleep, an empty battery.

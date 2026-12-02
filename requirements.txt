@@ -1,0 +1,6 @@
+# Exact versions used for the portable build (build_portable.ps1), tested 2026-10-01.
+numpy==2.5.3
+opencv-python==5.0.0.93
+pillow==12.3.0
+pypylon==26.8
+imageio-ffmpeg==0.6.0
