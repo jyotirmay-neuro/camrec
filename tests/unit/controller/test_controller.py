@@ -206,6 +206,8 @@ def test_short_recording(ctl):
     cam.configure(duration="00:00:01", codec="FFV1")
     cam.start()
     res = cam.wait_finished(timeout=120)
+    assert cam.recording.preview_frame is not None
+    assert cam.recording.preview_frame.flags.owndata, "preview must outlive the returned driver buffer"
     assert res.stop_reason == "duration_reached"
     s = res.summary
     assert s["frames"]["recorded"] == 30 and s["frames"]["missing"] == 0

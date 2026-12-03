@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QTime, QTimer
+from PySide6.QtCore import Qt, QTime, QTimer
+from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -30,6 +31,12 @@ class CameraTile(QFrame):
         layout.addWidget(QLabel(f"{info.vendor.title()} {info.model}  ·  {info.serial}"))
         self.status = QLabel("Ready")
         layout.addWidget(self.status)
+        self.preview = QLabel("Preview appears while recording")
+        self.preview.setObjectName(f"preview:{info.serial}")
+        self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.preview.setMinimumSize(320, 180)
+        layout.addWidget(self.preview)
+        self._last_preview = None
         form = QFormLayout()
         self.subject = QLineEdit()
         self.subject.setObjectName(f"subjectId:{info.serial}")
@@ -99,6 +106,15 @@ class CameraTile(QFrame):
     def refresh(self):
         if self.camera is None:
             return
+        rec = self.camera.recording
+        frame = rec.preview_frame if rec is not None else None
+        if frame is not None and frame is not self._last_preview:
+            h, w = frame.shape
+            image = QImage(frame.data, w, h, frame.strides[0], QImage.Format.Format_Grayscale8).copy()
+            self.preview.setPixmap(QPixmap.fromImage(image).scaled(
+                self.preview.size(), Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.FastTransformation))
+            self._last_preview = frame
         state = self.camera.state
         if state == "finished":
             rec = self.camera.recording

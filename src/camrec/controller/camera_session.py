@@ -356,6 +356,8 @@ class Recording:
         self._outage_from_ns: int | None = None
         self._xport_last: dict[str, int] = {}      # driver transport counters at the last poll (since start())
         self._xport_t = 0.0
+        self.preview_frame: np.ndarray | None = None
+        self._preview_at_ns = 0
         self._ref_params: tuple[float | None, float | None] | None = None
 
         # duration bookkeeping (camera clock per segment, host clock across outages)
@@ -780,6 +782,11 @@ class Recording:
         if arr.dtype != np.uint8 or arr.ndim != 2:
             raise RuntimeError(f"unexpected frame buffer {arr.dtype} {arr.shape}; only Mono8 is supported")
         self._record_frame(arr, m, idx, system_ns, mono_ns)
+        if mono_ns - self._preview_at_ns >= 200_000_000:
+            # A small, owned copy: the driver buffer is returned after this call.
+            step = max(1, int(np.ceil(max(arr.shape) / 640)))
+            self.preview_frame = np.array(arr[::step, ::step], copy=True, order="C")
+            self._preview_at_ns = mono_ns
         with self.stats_lock:
             self.stats.acquired += 1
             self.stats.last_block_id = m.block_id
