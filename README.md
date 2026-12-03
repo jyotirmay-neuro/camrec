@@ -1,10 +1,11 @@
-# camrec (placeholder name)
+# camrec
 
 A behaviour-video recorder for machine-vision cameras that **never loses a frame silently**: every frame
 is written RAW first, every frame is verified after encoding before its RAW is deleted, every loss is
 counted with its cause, and timing comes from the camera's own clock.
 
-> **Status: Phase 1 software under validation; physical qualification pending. Version 0.1.**
+> **Status: Phase 1 hardware-free acceptance is green on Windows and Ubuntu; physical qualification
+> and release work remain open. Version 0.1.**
 > The legacy single-file **Basler IR Recorder v5.4** (`basler_ir_recorder.py`,
 > [user guide](docs/user_guide_v5.4.md)) remains the baseline. The lab's production copy
 > stays in its original folder. This build is not yet a qualified replacement for real camera or sync hardware.

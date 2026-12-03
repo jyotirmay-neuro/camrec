@@ -427,8 +427,10 @@ CLI `doctor linux`, self-check checks.
 **Turns green:** platform tests in `test_p1_capacity_platform.py`, `test_sigterm_counts_tail_loss_and_stops_cleanly`.
 
 **Software status (2026-12-03):** Windows keep-awake and service reporting, Linux logind inhibition,
-macOS caffeinate, and Linux doctor/udev guidance are implemented. Windows platform acceptance cases pass;
-the Linux shutdown and device-permission path still needs the Ubuntu gate and a recording PC.
+macOS caffeinate, and Linux doctor/udev guidance are implemented. Windows and Ubuntu platform acceptance
+cases pass in the full CI gate. Ubuntu CI cannot acquire a logind inhibitor, which is reported as
+unavailable rather than falsely claiming protection. The real recording-PC shutdown and camera-permission
+path still needs bench verification.
 
 ### Task 15: Qt GUI
 
@@ -450,7 +452,7 @@ and editing advanced nodes are outstanding.
 **Turns green:** `test_installer_is_side_by_side_with_v54`, `test_portable_build_smoke` (slow),
 `test_wheel_builds_and_installs_in_clean_venv` (slow).
 
-**Software status (2026-12-03):** a clean wheel and portable runtime build pass local smoke tests;
+**Software status (2026-12-03):** a clean wheel and portable runtime build pass local and Windows CI smoke tests;
 the side-by-side installer has its own path and registry key. The portable bundle now excludes pypylon
 and the imageio-ffmpeg executable per `docs/LICENSING.md`; the recording PC supplies them separately.
 The uninstall command is installed with the bundle; a temporary install/uninstall smoke passed without
@@ -459,14 +461,17 @@ testing and the final release gate remain open; do not publish this bundle yet.
 
 ### Task 17: Phase 1 gate
 
-**Status (2026-12-03):** no real a2A2048 camera, Arduino, or bench measurements are available. The
+**Status (2026-12-03):** the full manual Phase 1 CI gate passed at commit `e9f78a9`:
+Ubuntu 114 passed, 2 skipped; Windows 112 passed, 4 skipped ([run](https://github.com/jyotirmay-neuro/camrec/actions/runs/47083279044)).
+No real a2A2048 camera, Arduino, or bench measurements are available. The
 hardware soaks and physical line/electrical qualification cannot be claimed. CI has a blocking
 quick gate for pull requests and a blocking full gate on manual dispatch; pushes still run only
 unit tests and the wheel. Keep the long gate manual to avoid repeated Actions runs while the task
-is open. The complete local Windows acceptance gate passed (112 passed, 4 skipped, 60 deselected;
-11m58s). The full Ubuntu run has not yet been verified.
+is open. The complete local Windows acceptance gate also passed (112 passed, 4 skipped, 60 deselected;
+11m58s). Firmware and a real serial group, GUI preview/advanced controls, and distribution licence
+notices remain software gaps before the phase can be wrapped.
 
-- [ ] `py -m pytest tests/acceptance -m phase1` green on Windows and Ubuntu CI (slow tests included, nightly job).
+- [x] `py -m pytest tests/acceptance -m phase1` green on Windows and Ubuntu CI (slow tests included, manual job to limit Actions usage).
 - [x] Make the acceptance job blocking in CI (quick on PR, full on manual dispatch; no long gate on push).
 - [ ] Hardware soaks (plan §13.1 exit 6 and §13.3): 8 h Windows + 8 h Ubuntu with the real a2A2048; synced
   group with a real Arduino running `synclink-avr`.
