@@ -867,7 +867,10 @@ class ChunkEncoder:
         try:
             tmp.unlink(missing_ok=True)
             fmt = "mp4" if out.suffix == ".mp4" else "matroska"
-            if not mixed:
+            # A fallback on the first chunk is labelled MIXED for audit, but all
+            # chunks then have identical headers. Use the packet-exact copy path;
+            # Annex-B conversion is only needed when headers actually differ.
+            if len(encs) == 1:
                 # 1. what every chunk holds, packet by packet
                 want, extradata = [], set()
                 for stem, ch, mkv in chunks:
@@ -931,6 +934,8 @@ class ChunkEncoder:
                           "one evenly spaced presentation time per frame"
                           + (f", at the frame rate measured from the camera's own clock "
                              f"({real_fps:.6f} fps)" if real_fps else ""))
+                if mixed:
+                    method = "MIXED ENCODERS: fallback approved before the first chunk; " + method
             else:
                 # MIXED: the chunks carry different codec headers. Each chunk is put
                 # in Annex-B form with ITS OWN headers in front of every keyframe
