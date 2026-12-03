@@ -371,6 +371,19 @@ were already in place from Task 6. New here:
 
 **Turns green:** capacity tests in `test_p1_capacity_platform.py` and `test_free_run_never_refused_by_duration_rule`.
 
+**Status (2026-12-03): complete.** The planner reports USB, disk throughput and space, encoder,
+verification, GPU sessions, RAM, and CPU capacity. It measures the local disk and reads saved encoder
+benchmarks when available; the fake rig can supply a deterministic machine profile. Only insufficient
+space for one minimal chunk, insufficient RAM for the smallest pool, and insufficient space for a fixed
+duration refuse a recording. Free runs report time until the disk reserve. `Session.preflight()` records
+the verdicts in `session_group.json`; accepted warnings are marked there. Recording start rechecks the
+three hard rules using its applied camera settings before creating a recording folder.
+
+**Verification:** 13 capacity unit tests, all Task 11 acceptance cases, and the complete unit suite
+(249 passed, 9 skipped). The focused capacity gate had 25 passed, 3 skipped; its one deselected
+platform-services case belongs to Task 14. The full Phase 1 acceptance gate had 86 passed, 4 skipped,
+with 18 failures and 8 errors in later tasks (12–16).
+
 ### Task 12: Camera I/O and external clock
 
 **Files:** `src/camrec/io_roles.py`, driver line/counter/event support, timing changes (plan §6.5).

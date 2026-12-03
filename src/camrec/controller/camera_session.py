@@ -110,6 +110,36 @@ class CameraSession:
         self.recordings: list[Recording] = []
         self.match = session.controller.match_descriptor(info)
 
+    def planned_camera(self) -> dict:
+        """What the capacity planner needs about this camera as configured: geometry, fps, codec, duration.
+        Reads the camera's limits when it can be opened (not while recording), else the descriptor's."""
+        s, cfg = self.config.settings, self.config
+        b = int(s.get("binning", 1)) or 1
+        width = height = None
+        fps = s.get("fps")
+        try:
+            handle = self.session.controller.driver(self.info.vendor).open(self.serial)
+            try:
+                width, height = handle.caps.width_max, handle.caps.height_max
+                if fps is None:
+                    node = handle.raw_node("AcquisitionFrameRate")
+                    fps = node.value if node is not None and node.value else handle.caps.fps_max
+            finally:
+                handle.close()
+        except Exception as exc:  # noqa: BLE001 - in use or gone: plan from the descriptor
+            log.info(f"{self.serial}: planning from the descriptor ({exc})")
+            width, height = self.match.descriptor.get("sensor.width_px"), self.match.descriptor.get("sensor.height_px")
+        if s.get("roi"):
+            width, height = int(s["roi"][2]), int(s["roi"][3])
+        elif isinstance(width, int) and isinstance(height, int):
+            width, height = width // b, height // b
+        else:
+            width, height = 2064 // b, 1552 // b
+        codec = cfg.encoder if cfg.encoder == C.FAKE_GPU_ENCODER and not C.CODECS[cfg.codec]["lossless"] else cfg.codec
+        return {"serial": self.serial, "width": int(width), "height": int(height),
+                "fps": float(fps or C.DEFAULT_FPS), "bytes_per_pixel": 1, "codec": codec,
+                "duration": cfg.duration.total_seconds() if cfg.duration is not None else None}
+
     def descriptor_level(self, scope: str = "record") -> str:
         """The matched descriptor's level for `scope` (record | sync): L0-L4, "inferred" or "provisional"."""
         if scope not in ("record", "sync"):
@@ -347,6 +377,16 @@ class Recording:
         self.encoder_binding = {"encoder": enc, "preset": preset, "crf": crf,
                                 "ffmpeg_version": encoder_service.version_line, "choice": cfg.encoder,
                                 "reason": why, "label": encoder_label(cfg.codec, enc, preset, crf)}
+
+        # hard capacity rules (a)-(c) for this camera (plan §7.3); warnings are the session pre-flight's job
+        from camrec import capacity
+        plan_cam = {"serial": info.serial, "width": self.width, "height": self.height, "fps": self.fps,
+                    "bytes_per_pixel": 1, "codec": enc if enc == C.FAKE_GPU_ENCODER else cfg.codec,
+                    "duration": cfg.duration.total_seconds() if cfg.duration is not None else None}
+        machine = capacity.measure_machine(ctl.output_dir, self.env, disk_test=False)
+        hard = capacity.hard_refusals([plan_cam], ctl.output_dir, None, cfg.codec, machine)
+        if hard:
+            raise RefusedByPreflight(f"{info.serial}: " + " ".join(v.message for v in hard), hard)
 
         # folders
         folder = self.session.ensure_folder()

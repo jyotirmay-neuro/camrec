@@ -21,10 +21,11 @@ from camrec import __version__
 from camrec.controller.camera_session import CameraSession, Recording
 from camrec.controller.decisions import Decision, DecisionQueue
 from camrec.controller.group import Group
+from camrec.core.log import log
 from camrec.core.schemas import stamp
 from camrec.core.util import atomic_write_json, sanitize_name, unique_dir
 from camrec.drivers import base
-from camrec.errors import CamrecError, ExcludedCamera, SubjectRequired, VendorMismatch
+from camrec.errors import CamrecError, ExcludedCamera, RefusedByPreflight, SubjectRequired, VendorMismatch
 from camrec.settings import schema
 
 if TYPE_CHECKING:
@@ -127,10 +128,30 @@ class Session:
     # ------------------------------------------------------------------ pre-flight (Task 11)
 
     def preflight(self):
-        raise NotImplementedError("the capacity planner arrives in Phase 1 Task 11")
+        """The capacity plan for every idle camera of this session as configured (plan §7.3). Only rules
+        (a)-(c) refuse; everything else is a warning the user may accept (`accept_warnings`)."""
+        from camrec import capacity
+        cams = [c.planned_camera() for c in self.cameras.values() if not c.is_recording]
+        if not cams:
+            raise CamrecError("no idle camera in this session to plan for")
+        machine = capacity.measure_machine(self.controller.output_dir, self.controller.env)
+        plan = capacity.plan(cams, self.controller.output_dir, machine=machine)
+        self.capacity = {"overridden": False, "verdicts": [v.to_dict() for v in plan.verdicts],
+                         "refused": plan.refused}
+        for v in plan.verdicts:
+            if v.level != "ok":
+                log.warning(f"pre-flight {v.resource} [{v.level}{', REFUSED' if v.refuse else ''}]: {v.message}")
+        self._write_group_file()
+        return plan
 
     def accept_warnings(self, plan) -> None:
-        self.capacity = {"overridden": True, "verdicts": [getattr(v, "__dict__", v) for v in plan.verdicts]}
+        """Proceed despite the warnings; recorded in session_group.json. Hard refusals cannot be accepted."""
+        if getattr(plan, "refused", False):
+            raise RefusedByPreflight("the plan has a hard refusal (rules a-c): loss would be certain",
+                                     [v for v in plan.verdicts if v.refuse])
+        self.capacity = {"overridden": True, "verdicts": [v.to_dict() if hasattr(v, "to_dict") else
+                                                          getattr(v, "__dict__", v) for v in plan.verdicts]}
+        log.warning(f"pre-flight warnings accepted ({sum(v.level != 'ok' for v in plan.verdicts)} not OK)")
         self._write_group_file()
 
     # ------------------------------------------------------------------ folder and bookkeeping
