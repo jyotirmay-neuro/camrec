@@ -443,8 +443,9 @@ free/fixed duration (including 24 h), stop, status and verification. It shows an
 Mono8 preview while recording. The model library and decision queue open without importing Qt in the
 core. GUI acceptance passes offscreen. Advanced can passively probe a selected camera outside recording.
 Setup now edits camera essentials for the next recording (exposure, gain, fps, binning, ROI,
-codec, clock and line roles). Preview before recording, per-camera pop-outs, and editing advanced
-nodes are outstanding.
+codec, clock and line roles). The model library window can probe an unknown camera and add an L1
+user descriptor without granting sync qualification. Preview before recording, per-camera pop-outs,
+the compatibility matrix, and editing advanced nodes are outstanding.
 
 ### Task 16: Lab build
 

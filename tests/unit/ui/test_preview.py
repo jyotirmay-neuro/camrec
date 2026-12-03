@@ -57,3 +57,28 @@ def test_setup_essentials_apply_to_the_next_recording(qtbot, tmp_path):
         tile.camera.wait_finished(timeout=120)
     finally:
         ctl.close()
+
+
+@pytest.mark.gui
+def test_unknown_camera_can_be_added_from_model_window(qtbot, monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QWidget
+
+    from camrec.ui.model_library import ModelLibraryWindow
+
+    monkeypatch.setenv("CAMREC_PORTABLE", str(tmp_path / "portable"))
+    rig = FakeRig(cameras=[FakeCameraSpec(serial="NEW0001", vendor="basler",
+                                          model="a2A5328-15umBAS", width=32, height=24,
+                                          fps=15.0, pixel_format="Mono8", tick_hz=1e9)],
+                  workdir=tmp_path / "rig")
+    ctl = Controller(output_dir=tmp_path / "out", env=rig.env)
+    try:
+        parent = QWidget()
+        qtbot.addWidget(parent)
+        window = ModelLibraryWindow(ctl, parent)
+        window._probe()
+        assert window.add_button.isEnabled(), window.details.toPlainText()
+        window._add()
+        assert "a2A5328-15umBAS" in window.property("modelIds")
+        assert "L1" in window.details.toPlainText()
+    finally:
+        ctl.close()
