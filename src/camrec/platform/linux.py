@@ -16,7 +16,9 @@ def logind_available() -> bool:
     if exe is None:
         return False
     try:
-        return subprocess.run([exe, "--list", "--no-pager"], capture_output=True,
+        # Listing another process's inhibitors does not prove this user may hold one.
+        return subprocess.run([exe, "--what=sleep:idle", "--mode=block", "--who=camrec",
+                               "--why=capability-check", "true"], capture_output=True,
                               timeout=3, check=False).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False

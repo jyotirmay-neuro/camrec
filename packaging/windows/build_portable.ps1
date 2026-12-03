@@ -26,7 +26,8 @@ try {
     if (-not $wheel) { throw 'camrec 0.1 wheel was not built' }
     & $uv python install $PyVer
     if ($LASTEXITCODE) { throw 'Python install failed' }
-    $python = (& $uv python find --system --managed-python $PyVer | Select-Object -First 1).Trim()
+    $env:UV_PYTHON_PREFERENCE = 'only-managed'
+    $python = (& $uv python find --system $PyVer | Select-Object -First 1).Trim()
     if (-not (Test-Path -LiteralPath $python)) { throw 'Managed Python was not found' }
     $runtime = Join-Path $target 'runtime'
     Copy-Item -LiteralPath (Split-Path -Parent $python) -Destination $runtime -Recurse
