@@ -842,7 +842,9 @@ class ChunkEncoder:
         # PTS back into its frame index is NOT known here: it depends on the
         # chunk container's timebase (Matroska quantises to 1 ms whatever
         # -video_track_timescale asks), so it is read from the chunks below.
-        real_tick = (TIMEBASE_HZ / real_fps) if real_fps else None
+        # A gated or irregular trigger train has no single frame rate. Keep the encoded packets on
+        # their nominal grid; the sidecar timestamps carry the actual per-frame camera times.
+        real_tick = (TIMEBASE_HZ / real_fps) if real_fps and timing.get("cfr_ok") else None
         segments = self._segments(chunks)
         out = joined_path(root, codec, mixed)
         tmp = out.with_name(out.name + ".partial")

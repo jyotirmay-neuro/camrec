@@ -36,7 +36,9 @@ def _device(rig: FakeRig, serial: str) -> FakeDevice:
         if dev is None:
             spec = next(c for c in rig.cameras if c.serial == serial)
             control = ControlChannel(rig.control.path, from_end=True)
-            dev = _devices[key] = FakeDevice(spec, rig.fault(serial), rig.clock, control=control)
+            dev = _devices[key] = FakeDevice(spec, rig.fault(serial), rig.clock, control=control,
+                                             external_pulses=rig.external_pulses,
+                                             line_toggles=rig.line_toggles.get(serial))
         return dev
 
 
@@ -59,6 +61,7 @@ class FakeHandle:
         self._segment = 0
         self._settings: base.ImageSettings | None = None
         self._metadata: set[base.MetaField] = set()
+        self._io = base.IoConfig()
         self._removal_adapters: list[_RemovalAdapter] = []
         self._crash_after = device.faults.crash_after_frames
 
@@ -163,6 +166,25 @@ class FakeHandle:
                 violations.append(f"{name} = {node.Value}")
         return violations
 
+    def configure_io(self, io: base.IoConfig) -> base.Applied:
+        self._io = io
+        for role, line in io.roles.items():
+            self._set("LineSelector", line)
+            self._set("LineMode", "Input" if role.endswith("_in") else "Output")
+            if role == "exposure_out":
+                self._set("LineSource", "ExposureActive")
+        self._set("TriggerMode", "Off")
+        if io.clock != "free-run":
+            self._set("ExposureMode", "Timed")
+            self._set("TriggerSelector", "FrameStart")
+            self._set("TriggerActivation", "RisingEdge")
+            self._set("TriggerSource", io.roles["trigger_in"])
+            self._set("TriggerMode", "On")
+        got = self._node("TriggerMode").Value
+        if got != ("Off" if io.clock == "free-run" else "On"):
+            raise base.DriverError("camera did not accept TriggerMode")
+        return base.Applied({"trigger_mode": got, "trigger_source": self._node("TriggerSource").Value})
+
     def enable_metadata(self, want: set[base.MetaField]) -> set[base.MetaField]:
         enabled = set(want) & set(self.caps.metadata)
         self._set("ChunkModeActive", bool(enabled))
@@ -223,6 +245,7 @@ class FakeHandle:
             self.device.reconnect()
         self._segment += 1
         applied = self.apply(self._settings or base.ImageSettings())
+        self.configure_io(self._io)
         self.enable_metadata(self._metadata)
         return applied
 

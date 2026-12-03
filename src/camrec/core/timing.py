@@ -86,7 +86,7 @@ def read_frame_table(paths) -> dict:
 
     Missing values: frame_id/ticks = -1, times = 0 (no frame is at epoch 0).
     Torn last lines (crash, power cut) are skipped, never guessed."""
-    cols = {k: array.array("q") for k in ("frame_id", "ticks", "frame_ns", "system_ns", "segment",
+    cols = {k: array.array("q") for k in ("frame_id", "pulse_index", "ticks", "frame_ns", "system_ns", "segment",
                                          "chunk_index")}
     cols["latency_us"] = array.array("d")
     chunks: list[str] = []
@@ -102,7 +102,7 @@ def read_frame_table(paths) -> dict:
                 continue
             ix = {name: header.index(name) for name in
                   ("frame_id", "camera_timestamp_ticks", "frame_time_ns", "system_time_ns",
-                   "host_latency_us", "segment", "chunk") if name in header}
+                   "host_latency_us", "segment", "chunk", "pulse_index") if name in header}
 
             def get(row, name, cast=int, default=-1):
                 i = ix.get(name)  # noqa: B023 - defined and used in the same iteration
@@ -119,6 +119,7 @@ def read_frame_table(paths) -> dict:
                     chunks.append(stem)
                 cols["chunk_index"].append(len(chunks) - 1)
                 cols["frame_id"].append(get(row, "frame_id"))
+                cols["pulse_index"].append(get(row, "pulse_index"))
                 cols["ticks"].append(get(row, "camera_timestamp_ticks"))
                 cols["frame_ns"].append(get(row, "frame_time_ns", default=0))
                 cols["system_ns"].append(get(row, "system_time_ns", default=0))
@@ -169,6 +170,8 @@ def analyse_frame_timing(tab: dict, nominal_fps: float) -> dict:
     t_all = np.where(cam_ns > 0, cam_ns, tab["system_ns"]).astype(np.float64)
 
     fid = tab["frame_id"]
+    pulse = tab.get("pulse_index")
+    have_pulse = pulse is not None and bool(np.any(pulse >= 0))
 
     # One segment = one stretch over which the camera's tick counter ran
     # without a reset (a USB reconnect restarts it, and the frame times are
@@ -178,6 +181,8 @@ def analyse_frame_timing(tab: dict, nominal_fps: float) -> dict:
     span_ns_total = 0.0
     steps_total = 0
     all_dt: list[np.ndarray] = []
+    pulse_periods: list[np.ndarray] = []
+    pulse_gaps = 0
     for seg in np.unique(tab["segment"]):
         where = np.nonzero(tab["segment"] == seg)[0]
         m = tab["segment"] == seg
@@ -206,6 +211,17 @@ def analyse_frame_timing(tab: dict, nominal_fps: float) -> dict:
                     "chunk": tab["chunks"][int(tab["chunk_index"][j])] if tab["chunks"] else "",
                     "utc": utc_iso_ns(int(t_all[j])) if t_all[j] > 0 else None,
                 })
+
+        if have_pulse:
+            p = pulse[where]
+            good = p >= 0
+            if np.count_nonzero(good) >= 2:
+                psteps = np.diff(p[good])
+                pg = int(np.maximum(psteps - 1, 0).sum())
+                pulse_gaps += pg
+                info["missed_triggers"] = pg
+                pt = t_all[where][good]
+                pulse_periods.append(np.diff(pt)[psteps == 1])
 
         if len(t) >= 2:
             dt = np.diff(t)
@@ -238,6 +254,13 @@ def analyse_frame_timing(tab: dict, nominal_fps: float) -> dict:
         if nominal_fps > 0:
             out["drift_vs_nominal_ppm"] = (measured / nominal_fps - 1.0) * 1e6
             out["seconds_lost_per_hour_vs_nominal"] = (1.0 - nominal_fps / measured) * 3600.0
+
+    if have_pulse:
+        out["frames_missing"] = max(out["frames_missing"], pulse_gaps)
+        periods = np.concatenate([v for v in pulse_periods if len(v)]) if any(len(v) for v in pulse_periods) else None
+        if periods is not None and len(periods):
+            out["measured_fps"] = 1e9 / float(np.median(periods))
+        out["missed_triggers"] = pulse_gaps
 
     # Camera clock against the host wall clock: how far the two crystals drift
     # apart. Only diagnostic; nothing downstream uses the host clock.

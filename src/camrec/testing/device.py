@@ -217,11 +217,16 @@ class FakeDevice:
     camera_buffer_frames = 8          # frames the camera can hold while the host does not read
 
     def __init__(self, spec: FakeCameraSpec, faults: FaultPlan | None = None, clock: str = "virtual",
-                 control=None):
+                 control=None, external_pulses: dict | None = None, line_toggles: dict | None = None):
         self.spec = spec
         self.faults = faults or FaultPlan()
         self.clock = clock
         self.control = control          # camrec.testing.rig.ControlChannel or None
+        self.external_pulses = external_pulses
+        self.line_toggles = line_toggles or {}
+        self._pulse_slot = 0
+        self._pulse_index = 0
+        self._line_bits = 0
         self.lock = threading.RLock()
         self.gate = Gate(is_open=False)
         self.removed = False
@@ -306,6 +311,9 @@ class FakeDevice:
         add("TriggerSource", "Line1", symbolics=["Line1", "Line2", "Line3", "Software"])
         add("TriggerActivation", "RisingEdge",
             symbolics=["RisingEdge", "FallingEdge", "AnyEdge", "LevelHigh", "LevelLow"])
+        add("ExposureMode", "Timed", symbolics=["Timed", "TriggerWidth"])
+        add("LineMode", "Input", symbolics=["Input", "Output"])
+        add("LineSource", "Off", symbolics=["Off", "ExposureActive", "FrameTriggerWait", "UserOutput1"])
         add("LUTEnable", False)
         add("Gamma", 1.0, minimum=0.0, maximum=4.0)
         add("BslBrightness", 0.0, minimum=-1.0, maximum=1.0)
@@ -382,6 +390,10 @@ class FakeDevice:
                 self.disconnect(cmd.get("for_s"))
             elif cmd.get("kind") == "host_stall":
                 self.stall(float(cmd.get("for_s", 3.0)))
+            elif cmd.get("kind") == "external_pulses":
+                self.external_pulses = {"rate_hz": float(cmd["rate_hz"])}
+            elif cmd.get("kind") == "line_toggles":
+                self.line_toggles[cmd["line"]] = list(cmd["at_frames"])
 
     def stall(self, for_s: float) -> None:
         """The host stops reading for `for_s` seconds (from the next frame): the camera keeps what its own
@@ -428,6 +440,25 @@ class FakeDevice:
             if self.removed:
                 raise RuntimeException("The device has been removed from the PC")
             raise TimeoutException(f"no frame within {timeout_ms} ms")
+        triggered = self.nodes["TriggerMode"].Value == "On"
+        pulse = None
+        if triggered:
+            self.poll_control()
+            if self.external_pulses is None:
+                raise TimeoutException("no external trigger pulses")
+            rate = float(self.external_pulses["rate_hz"])
+            missing = set(self.external_pulses.get("missing", ()))
+            pauses = self.external_pulses.get("pauses", ())
+            while True:
+                slot = self._pulse_slot
+                self._pulse_slot += 1
+                t = slot / rate
+                if any(float(a) <= t < float(b) for a, b in pauses):
+                    continue
+                pulse = self._pulse_index
+                self._pulse_index += 1
+                if pulse not in missing:
+                    break
         f = self.faults
         with self.lock:
             if f.disconnect_after_frames is not None and not self._disconnect_done \
@@ -451,16 +482,20 @@ class FakeDevice:
             self._next_frame_id += 1
             # Exact camera time of this frame, rounded once (a per-frame rounded period would add up to a
             # visible error over hours: 1/3 ns per frame at 30 fps and 1 GHz ticks).
-            ts = self._t0 + round(fid * self.spec.tick_hz / self.true_fps())
+            ts = self._t0 + round((slot / float(self.external_pulses["rate_hz"]) if triggered else
+                                   fid / self.true_fps()) * self.spec.tick_hz)
             w, h = int(self.nodes["Width"].Value), int(self.nodes["Height"].Value)
             ox, oy = int(self.nodes["OffsetX"].Value), int(self.nodes["OffsetY"].Value)
             full = make_frame(self.spec.seed, fid, self.height_max(), self.width_max())
             arr = np.ascontiguousarray(full[oy:oy + h, ox:ox + w])
             chunks = {}
+            for line, at_frames in self.line_toggles.items():
+                if fid in at_frames:
+                    self._line_bits ^= 1 << max(0, int(line.removeprefix("Line")) - 1)
             if self.nodes["ChunkModeActive"].Value:
                 values = {"Timestamp": ts, "FrameID": fid, "ExposureTime": float(self.nodes["ExposureTime"].Value),
-                          "Gain": float(self.nodes["Gain"].Value), "PayloadCRC16": 0, "LineStatusAll": 0,
-                          "CounterValue": fid}
+                          "Gain": float(self.nodes["Gain"].Value), "PayloadCRC16": 0,
+                          "LineStatusAll": self._line_bits, "CounterValue": pulse if triggered else fid}
                 for sel in self.chunks_enabled:
                     chunks[CHUNK_NODES[sel]] = values[sel]
             block = self.delivered

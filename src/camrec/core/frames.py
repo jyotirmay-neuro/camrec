@@ -80,6 +80,7 @@ class AcqStats:
     last_exposure_us: float | None = None    # as stamped by the camera on the last frame
     last_gain_db: float | None = None
     param_changes: int = 0                   # exposure/gain changed although nobody changed them
+    missed_triggers: int = 0                 # pulse counter gaps in triggered mode
 
 
 @dataclass

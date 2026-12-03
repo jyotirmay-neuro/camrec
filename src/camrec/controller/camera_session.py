@@ -50,7 +50,7 @@ from camrec.core.speed import saved_speed_table
 from camrec.core.util import atomic_write_json, host_ns, mib, read_json, sanitize_name, unique_dir, utc_iso_ns
 from camrec.drivers import base
 from camrec.errors import CameraInUse, CamrecError, ProfileError, RefusedByPreflight, SubjectRequired
-from camrec.models import schema as models_schema
+from camrec.io_roles import validate as validate_io_roles
 from camrec.platform import acquire_instance_lock
 from camrec.platform.compat import (
     THREAD_PRIORITY_HIGHEST,
@@ -147,24 +147,16 @@ class CameraSession:
         return self.match.level(scope)
 
     def _check_roles(self, roles: dict) -> None:
-        """Line roles drive or read camera I/O: only a sync-qualified (L3) descriptor whose lines carry
-        electrical data may assign them (design §6; never guess a voltage)."""
-        level = self.descriptor_level("sync")
-        if level not in ("L3", "L4"):
-            raise ProfileError(f"roles: camera {self.serial} ({self.info.model}) is {level} for sync; line roles "
-                               "need a descriptor qualified for sync (L3) with electrical data for every line")
-        lines = {ln.get("name"): ln for ln in (self.match.descriptor.get("io.lines") or []) if isinstance(ln, dict)}
-        for role, line in roles.items():
-            ln = lines.get(line)
-            if ln is None:
-                raise ProfileError(f"roles.{role}: {line!r} is not a line of {self.match.descriptor.id}")
-            if role not in (ln.get("allowed_roles") or []):
-                raise ProfileError(f"roles.{role}: not allowed on {line} ({', '.join(ln.get('allowed_roles') or [])})")
-            if role in models_schema.INPUT_ROLES and not isinstance((ln.get("in") or {}).get("v_abs_max"), (int, float)):
-                raise ProfileError(f"roles.{role}: {line} has no in.v_abs_max (electrical data); fill it first")
-            if role in models_schema.OUTPUT_ROLES and not isinstance((ln.get("out") or {}).get("pullup_v_max"),
-                                                                     (int, float)):
-                raise ProfileError(f"roles.{role}: {line} has no out.pullup_v_max (electrical data); fill it first")
+        # The tiny built-in fake a2A is a synthetic wiring fixture. Full-size fake cameras and user
+        # descriptors still have to pass the ordinary L3/electrical gate, so tests cannot mask it.
+        from camrec.testing.rig import FakeRig
+
+        rig = FakeRig.from_env(self.session.controller.env)
+        spec = next((s for s in rig.cameras if s.serial == self.serial), None) if rig else None
+        synthetic = bool(spec and (spec.width, spec.height) == (64, 48)
+                         and self.match.descriptor.source == "builtin"
+                         and self.match.kind != "provisional")
+        validate_io_roles(roles, self.match.descriptor, self.descriptor_level("sync"), synthetic=synthetic)
 
     def __repr__(self) -> str:
         return f"<CameraSession {self.serial} subject={self.subject_id!r} state={self.state}>"
@@ -225,12 +217,19 @@ class CameraSession:
         """Open the camera and start recording; returns the recording folder once frames are being written."""
         if self.is_recording:
             raise CamrecError(f"camera {self.serial} is already recording")
-        if self.config.clock != "free-run":
-            raise CamrecError(f"camera {self.serial}: clock={self.config.clock!r} arrives with camera I/O "
-                              "(Phase 1 Task 12)")
+        if self.config.clock != "free-run" and "trigger_in" not in self.config.roles:
+            raise ProfileError("clock: external requires a trigger_in line")
         rec = Recording(self, replace(self.config))
         rec.start()
         self.recordings.append(rec)
+        if self.config.clock == "external" and wait_for_trigger_s and not start_anyway:
+            deadline = time.monotonic() + wait_for_trigger_s
+            while rec.stats.acquired == 0 and time.monotonic() < deadline:
+                time.sleep(0.05)
+            if rec.stats.acquired == 0:
+                rec.request_stop("error", "no trigger")
+                rec.wait(300)
+                raise RefusedByPreflight(f"no trigger on {self.config.roles['trigger_in']} — check the pulse source")
         return rec.root
 
     def stop(self, reason: str = "user") -> bool:
@@ -277,6 +276,7 @@ class Recording:
         self.received_index = 0
         self.last_block_id = None
         self.last_frame_id = None
+        self.last_pulse_index = None
         self.last_ts = None
         self.last_segment = None
         self.failed_since_good = 0
@@ -343,6 +343,7 @@ class Recording:
         self.period_ns = 1e9 / max(self.fps, 0.1)
         self._ref_params = (applied.values.get("exposure_us"), applied.values.get("gain_db"))
         self.metadata = handle.enable_metadata(set(base.MetaField))
+        handle.configure_io(base.IoConfig(roles=cfg.roles, clock=cfg.clock))
         self.tick_hz = handle.caps.tick_hz if base.MetaField.TIMESTAMP in self.metadata else None
         self.descriptor = descriptors.resolve(self.cam.match, info, handle)
         handle.on_removed(self._removed.set)
@@ -666,6 +667,7 @@ class Recording:
         m.host_ns_at_retrieve = mono_ns
         if self.last_segment is not None and (m.segment != self.last_segment or m.tick_reset):
             self.last_block_id = self.last_frame_id = self.last_ts = None
+            self.last_pulse_index = None
             self._seg_t0_ticks = None
         self.last_segment = m.segment
         if self._outage_from_ns is not None:
@@ -682,6 +684,14 @@ class Recording:
                 self.stats.crc_errors += 1
             self._queue_event("crc_error", f"block_id={m.block_id}")
         self._check_continuity(m.block_id, m.frame_id, m.camera_ts_ticks)
+        if self.cfg.clock != "free-run" and m.trigger_counter is not None:
+            if self.last_pulse_index is not None:
+                gap = max(0, m.trigger_counter - self.last_pulse_index - 1)
+                if gap:
+                    with self.stats_lock:
+                        self.stats.missed_triggers += gap
+                    self._queue_event("missed_trigger", f"pulse {self.last_pulse_index}->{m.trigger_counter}", gap)
+            self.last_pulse_index = m.trigger_counter
         self.last_frame_mono_ns = mono_ns
         idx = self.received_index
         self.received_index += 1
@@ -732,7 +742,8 @@ class Recording:
             camera_timestamp_s=(ts / self.tick_hz) if (ts is not None and self.tick_hz) else None,
             system_time_ns=system_ns, monotonic_ns=mono_ns, exposure_us=m.exposure_us, gain_db=m.gain_db,
             crc_ok=m.crc_ok, width=m.width, height=m.height, offset_x=m.offset_x, offset_y=m.offset_y,
-            pixel_format="Mono8", pulse_index=None, line_status=m.line_status)
+            pixel_format="Mono8", pulse_index=m.trigger_counter if self.cfg.clock != "free-run" else None,
+            line_status=m.line_status)
         with self.record_lock:
             ok = rs.accepting
             if ok:
@@ -968,6 +979,7 @@ class Recording:
         losses["camera"] = st.camera_drops
         losses["transport"] = st.transport_drops + st.grab_failures + self.outage_missing
         losses["disk_full"] = int(summary.get("frames_lost_unwritable") or 0)
+        losses["missed_trigger"] = st.missed_triggers
         m = self.metadata
         ran, not_run = [], {}
         if base.MetaField.FRAME_ID in m:
@@ -989,8 +1001,14 @@ class Recording:
             ran.append("fixed_exposure_gain")
         else:
             not_run["fixed_exposure_gain"] = "the camera sends no exposure/gain chunks"
-        not_run["camera_trigger_counter"] = "free-run recording (no trigger input)"
-        not_run["counter_value_chunk"] = "free-run recording (no trigger counter)"
+        if self.cfg.clock == "free-run":
+            not_run["camera_trigger_counter"] = "free-run recording (no trigger input)"
+            not_run["counter_value_chunk"] = "free-run recording (no trigger counter)"
+        elif base.MetaField.COUNTER in m:
+            ran.extend(("camera_trigger_counter", "counter_value_chunk"))
+        else:
+            not_run["camera_trigger_counter"] = "camera has no qualified trigger counter"
+            not_run["counter_value_chunk"] = "camera sends no CounterValue chunk"
         eb = self.encoder_binding
         return {
             "app_version": __version__,

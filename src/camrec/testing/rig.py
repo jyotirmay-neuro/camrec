@@ -67,7 +67,8 @@ def _plain(value: Any) -> Any:
 class FakeRig:
     def __init__(self, cameras: list[FakeCameraSpec], faults: Mapping[str, FaultPlan] | None = None,
                  clock: str = "virtual", disk_free_bytes: int | list[int] | None = None, fake_gpu: bool = False,
-                 external_pulses: dict | None = None, machine: Any = None, workdir: Path | str | None = None,
+                 external_pulses: dict | None = None, machine: Any = None, line_toggles: dict | None = None,
+                 workdir: Path | str | None = None,
                  _write: bool = True):
         self.cameras = list(cameras)
         self.faults = dict(faults or {})
@@ -75,6 +76,7 @@ class FakeRig:
         self.disk_free_bytes = disk_free_bytes
         self.fake_gpu = bool(fake_gpu)
         self.external_pulses = external_pulses
+        self.line_toggles = line_toggles or {}
         self.machine = _plain(machine)
         self._owns_workdir = workdir is None
         self.workdir = Path(workdir) if workdir is not None else Path(tempfile.mkdtemp(prefix="camrec-rig-"))
@@ -96,6 +98,7 @@ class FakeRig:
                 "disk_free_bytes": self.disk_free_bytes,
                 "fake_gpu": self.fake_gpu,
                 "external_pulses": self.external_pulses,
+                "line_toggles": self.line_toggles,
                 "machine": self.machine}
 
     def fault(self, serial: str) -> FaultPlan:
@@ -113,7 +116,8 @@ class FakeRig:
                    faults={k: FaultPlan(**v) for k, v in data.get("faults", {}).items()},
                    clock=data.get("clock", "virtual"), disk_free_bytes=data.get("disk_free_bytes"),
                    fake_gpu=data.get("fake_gpu", False), external_pulses=data.get("external_pulses"),
-                   machine=data.get("machine"), workdir=path.parent, _write=False)
+                   machine=data.get("machine"), line_toggles=data.get("line_toggles"),
+                   workdir=path.parent, _write=False)
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> FakeRig | None:
@@ -124,6 +128,15 @@ class FakeRig:
     # -- runtime control
     def inject(self, serial: str, kind: str, **params) -> None:
         self.control.append({"serial": serial, "kind": kind, **params})
+
+    def start_external_pulses(self, rate_hz: float) -> None:
+        self.external_pulses = {"rate_hz": float(rate_hz)}
+        self.inject(None, "external_pulses", rate_hz=float(rate_hz))
+
+    def schedule_line_toggles(self, serial: str, line: str, at_frames: list[int]) -> None:
+        self.line_toggles.setdefault(serial, {})[line] = list(at_frames)
+        self.path.write_text(json.dumps(self.to_dict(), indent=1), encoding="utf-8")
+        self.inject(serial, "line_toggles", line=line, at_frames=list(at_frames))
 
     def set_disk_free(self, value: int | list[int]) -> None:
         tmp = self.disk_free_path.with_suffix(".tmp")

@@ -88,6 +88,14 @@ class ImageSettings:
     pixel_format: str = "Mono8"
 
 
+@dataclass(frozen=True)
+class IoConfig:
+    """Validated camera line roles and the source of frame-start triggers."""
+
+    roles: dict[str, str] = field(default_factory=dict)
+    clock: str = "free-run"
+
+
 @dataclass
 class Applied:
     """What the camera actually holds after a write: always read back, never echoed."""
@@ -186,6 +194,7 @@ class CameraHandle(Protocol):
 
     def apply(self, settings: ImageSettings) -> Applied: ...
     def lock_fixed(self) -> list[str]: ...
+    def configure_io(self, io: IoConfig) -> Applied: ...
     def enable_metadata(self, want: set[MetaField]) -> set[MetaField]: ...
     def start(self, buffers_bytes: int) -> None: ...
     def retrieve(self, timeout_s: float) -> Frame | Timeout | GrabFailed: ...

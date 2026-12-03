@@ -174,6 +174,7 @@ class BaslerHandle:
         self._segment = 0
         self._settings: base.ImageSettings | None = None
         self._metadata: set[base.MetaField] = set()
+        self._io = base.IoConfig()
         self._grabbing = False
         self._delivered = 0
         self._last_ts: int | None = None
@@ -381,6 +382,37 @@ class BaslerHandle:
             bad.append(f"DigitalShift = {d}")
         return bad
 
+    def configure_io(self, io: base.IoConfig) -> base.Applied:
+        """Set frame-start trigger and assigned lines, checking the camera's read-back."""
+        n = self.n
+        if io.clock != "free-run" and "trigger_in" not in io.roles:
+            raise base.DriverError("trigger_in line is required for an external clock")
+        for role, line in io.roles.items():
+            if not n.set("LineSelector", line)[0] or n.value("LineSelector") != line:
+                raise base.DriverError(f"{line}: LineSelector was not accepted")
+            direction = "Input" if role.endswith("_in") else "Output"
+            if n.writable("LineMode"):
+                n.set("LineMode", direction)
+                if n.value("LineMode") != direction:
+                    raise base.DriverError(f"{line}: {direction} mode was not accepted")
+            if role == "exposure_out":
+                if not n.set("LineSource", "ExposureActive")[0] or n.value("LineSource") != "ExposureActive":
+                    raise base.DriverError(f"{line}: ExposureActive output was not accepted")
+        if io.clock == "free-run":
+            if n.writable("TriggerMode"):
+                n.set("TriggerSelector", "FrameStart")
+                n.set("TriggerMode", "Off")
+                if n.value("TriggerMode") != "Off":
+                    raise base.DriverError("FrameStart TriggerMode stayed On")
+        else:
+            for key, value in (("ExposureMode", "Timed"), ("TriggerSelector", "FrameStart"),
+                               ("TriggerActivation", "RisingEdge"),
+                               ("TriggerSource", io.roles["trigger_in"]), ("TriggerMode", "On")):
+                if not n.set(key, value)[0] or n.value(key) != value:
+                    raise base.DriverError(f"{key}={value} was not accepted")
+        self._io = io
+        return base.Applied({"trigger_mode": n.value("TriggerMode"), "trigger_source": n.value("TriggerSource")})
+
     def enable_metadata(self, want: set[base.MetaField]) -> set[base.MetaField]:
         n = self.n
         want = set(want) & set(self.caps.metadata)
@@ -555,6 +587,7 @@ class BaslerHandle:
         self._delivered = 0
         self.lock_fixed()
         applied = self.apply(self._settings or base.ImageSettings())
+        self.configure_io(self._io)
         self.enable_metadata(set(self._metadata))
         return applied
 

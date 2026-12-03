@@ -393,6 +393,15 @@ with 18 failures and 8 errors in later tasks (12–16).
 **Turns green:** `test_external_pulses_equal_frames`, `test_missed_triggers_and_pause_are_accounted`,
 `test_no_trigger_source_is_reported_not_hung`, `test_ttl_line_status_recorded`, `test_line_budget_enforced`.
 
+**Software status (2026-12-03):** all five hardware-free Task 12 acceptance cases pass. Both the fake
+driver and the pylon route configure and read back camera trigger settings. The fake rig models
+external pulse gaps, source pauses and camera-latched line changes; triggered recordings carry a
+`pulse_index` and count missed trigger pulses separately. The tiny built-in fake a2A wiring fixture
+may exercise roles without qualifying a physical camera. Full-size fake cameras, user descriptors,
+and physical cameras still require L3 sync qualification and documented electrical limits. The
+required §16 bench measurements, physical-line read-back, and real-camera trigger testing remain
+open; do not promote the built-in descriptor's sync level until they are recorded.
+
 ### Task 13: SyncLink v1, synclink-avr pack, synced groups
 
 **Files:** `src/camrec/sync/{synclink,host,flash}.py`, `src/camrec/testing/sync_sim.py`,
