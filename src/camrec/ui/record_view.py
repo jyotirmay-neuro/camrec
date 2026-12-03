@@ -25,6 +25,10 @@ class CameraTile(QFrame):
         self.session = session
         self.info = info
         self.camera = None
+        self.pending_settings = {}
+        self.pending_codec = None
+        self.pending_clock = "free-run"
+        self.pending_roles = {}
         self.setObjectName(f"cameraTile:{info.serial}")
         self.setFrameShape(QFrame.Shape.StyledPanel)
         layout = QVBoxLayout(self)
@@ -85,10 +89,12 @@ class CameraTile(QFrame):
         try:
             if self.camera is None:
                 self.camera = self.session.add_camera(self.info.serial, self.subject.text().strip())
+                self.subject.setReadOnly(True)
             duration = None if self.mode.currentIndex() == 0 else (
                 "24:00:00" if self.full_day.isChecked() else self.duration.time().toString("HH:mm:ss")
             )
-            self.camera.configure(duration=duration)
+            self.camera.configure(duration=duration, codec=self.pending_codec, clock=self.pending_clock,
+                                  roles=self.pending_roles, **self.pending_settings)
             self.camera.start()
             self.status.setText("Recording")
             self.record.setEnabled(False)

@@ -442,7 +442,9 @@ path still needs bench verification.
 free/fixed duration (including 24 h), stop, status and verification. It shows an owned, rate-limited
 Mono8 preview while recording. The model library and decision queue open without importing Qt in the
 core. GUI acceptance passes offscreen. Advanced can passively probe a selected camera outside recording.
-Setup is still a read-only summary; preview before recording and editing advanced nodes are outstanding.
+Setup now edits camera essentials for the next recording (exposure, gain, fps, binning, ROI,
+codec, clock and line roles). Preview before recording, per-camera pop-outs, and editing advanced
+nodes are outstanding.
 
 ### Task 16: Lab build
 
@@ -469,9 +471,9 @@ quick gate for pull requests and a blocking full gate on manual dispatch; pushes
 unit tests and the wheel. Keep the long gate manual to avoid repeated Actions runs while the task
 is open. The complete local Windows acceptance gate also passed (112 passed, 4 skipped, 60 deselected;
 11m58s). Firmware and a real serial group, GUI preview/advanced controls, and distribution licence
-notices remain software gaps before the phase can be wrapped. A recording-time Mono8 preview was
-added locally after the full CI run; its focused Qt and recorder tests passed, but it is not included
-in the cited CI gate.
+notices remain software gaps before the phase can be wrapped. Recording-time Mono8 preview and editable
+Setup essentials were added locally after the full CI run; focused Qt and recorder tests passed, but
+they are not included in the cited CI gate.
 
 - [x] `py -m pytest tests/acceptance -m phase1` green on Windows and Ubuntu CI (slow tests included, manual job to limit Actions usage).
 - [x] Make the acceptance job blocking in CI (quick on PR, full on manual dispatch; no long gate on push).
