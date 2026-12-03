@@ -84,11 +84,15 @@ class ChunkEncoder:
     never waits for it. ffmpeg runs at below-normal priority and is
     suspended outright while the RAW writer is under pressure."""
 
-    def __init__(self, tools: dict, pause_fn=None, post_event=None, ask_mixed=None, mixed_policy: str = "keep"):
+    def __init__(self, tools: dict, pause_fn=None, post_event=None, ask_mixed=None, mixed_policy: str = "keep",
+                 ask_mixed_nowait=None):
         """ask_mixed(job, exc) -> ('cpu' | 'gpu' | 'keep', who): asks the user
         (GUI) before a recording is mixed. Without it, mixed_policy decides:
-        'console' (ask in the terminal), 'cpu', or 'keep' (keep the RAW)."""
+        'console' (ask in the terminal), 'cpu', or 'keep' (keep the RAW).
+        camrec: ask_mixed_nowait(job, exc) -> handle with poll() -> None | (answer, who) asks without
+        blocking: the job is parked (requeued) until the answer arrives, other jobs keep going (plan §7.2)."""
         self.ask_mixed = ask_mixed
+        self.ask_mixed_nowait = ask_mixed_nowait
         self.mixed_policy = mixed_policy
         self.declined: set[str] = set()
         self.ffmpeg = tools["ffmpeg"]
@@ -177,6 +181,25 @@ class ChunkEncoder:
                 time.sleep(0.2)
                 continue
 
+            if getattr(job, "pending_decision", None) is not None:
+                ans = job.pending_decision.poll()
+                if ans is None:                        # parked: still waiting for the answer
+                    job.not_before = time.monotonic() + 0.5
+                    self.q.put(job)
+                    continue
+                job.pending_decision = None
+                try:
+                    requeue = self._apply_decision(job, *ans, self._session_fallback(job.final_dir),
+                                                   job.pending_reason)
+                except _EncoderShutdown:
+                    break
+                if not requeue:
+                    log.critical(f"{job.stem}: giving up; RAW chunk RETAINED: {job.raw_path}")
+                    self.post("video_error", stem=job.stem)
+                    with self.lock:
+                        self.known.discard(self._key(job))
+                    continue
+
             key = self._key(job)
             if isinstance(job, JoinJob):
                 try:
@@ -256,14 +279,26 @@ class ChunkEncoder:
         if fb:
             decision, who = "cpu", fb.get("approved_by", "earlier decision")
         else:
+            with self.lock:
+                declined = self._key(job.final_dir) in self.declined
+            if self.ask_mixed_nowait is not None and not declined:
+                job.pending_decision = self.ask_mixed_nowait(job, exc)
+                job.pending_reason = str(exc)
+                log.warning(f"{job.stem}: waiting for an answer about the GPU failure; this chunk is parked, "
+                            "other recordings keep encoding.")
+                return True
             decision, who = self._decide_mixed(job, exc)
+        return self._apply_decision(job, decision, who, fb, str(exc))
+
+    def _apply_decision(self, job: ChunkJob, decision: str, who: str, fb: dict | None, reason: str) -> bool:
+        """Act on the mixed-encoder answer for one failed GPU chunk. True = requeued."""
         if decision == "gpu":
             job.gpu_failures = 1        # one more failure asks again
             log.warning(f"{job.stem}: trying the GPU again ({who}).")
             return True
         if decision == "cpu":
             if not fb:
-                fb = self._record_fallback(job, who, str(exc))
+                fb = self._record_fallback(job, who, reason)
             self._apply_fallback(job, fb)
             job.attempt = 1
             return True
@@ -759,9 +794,12 @@ class ChunkEncoder:
         if len(geo) != 1:
             log.warning(f"Join {root.name}: NOT joined: chunks differ in frame size or codec. The chunks are kept.")
             return
-        encs = {(c.get("encoder"), c.get("preset"), c.get("crf")) for _, c, _ in chunks}
-        mixed = len(encs) > 1
+        # plan §7.2: the "same encoder" key includes the ffmpeg version
+        encs = {(c.get("encoder"), c.get("preset"), c.get("crf"), c.get("ffmpeg")) for _, c, _ in chunks}
         fallback = self._session_fallback(root)
+        # camrec: an approved GPU->CPU fallback makes the recording mixed even when every chunk ended up on the
+        # CPU (a fallback on the first chunk): it was not encoded with the encoder it was bound to.
+        mixed = len(encs) > 1 or bool(fallback)
         if mixed and not fallback:
             log.warning(f"Join {root.name}: NOT joined: the chunks were made with different encoders and "
                         "nobody approved a mixed recording. The chunks are kept.")

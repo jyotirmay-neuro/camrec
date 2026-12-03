@@ -43,6 +43,7 @@ from camrec.core.encoders import choose_encoder, encoder_args, encoder_label
 from camrec.core.frames import _END, AcqStats, EventItem, FramePacket, SegmentBreak
 from camrec.core.log import LOG_DATEFMT, LOG_FORMAT, RL, log
 from camrec.core.pool import FramePool
+from camrec.core.ram_budget import ram_budget
 from camrec.core.raw_writer import RawChunkWriter, RecordingSession
 from camrec.core.schemas import stamp
 from camrec.core.speed import saved_speed_table
@@ -54,7 +55,6 @@ from camrec.platform import acquire_instance_lock
 from camrec.platform.compat import (
     THREAD_PRIORITY_HIGHEST,
     available_ram_bytes,
-    win_lock_memory,
     win_set_thread_priority,
 )
 from camrec.settings import schema
@@ -331,15 +331,19 @@ class Recording:
             log.warning(f"{info.serial}: RAM buffer reduced to {n2} frames ({mib(n2 * fb):,.0f} MiB): low free RAM.")
             n = n2
         pool = FramePool(n, self.height, self.width)
-        locked = win_lock_memory(pool.buffers)
+        self._ram_key = f"{info.serial}:{id(self)}"
+        locked = ram_budget.lock(self._ram_key, pool.buffers)
         total = n * fb
         self.ram_pool = {"bytes": total, "frames": n, "locked_bytes": locked,
                          "lock": "locked" if locked >= total else ("partial" if locked else "unlocked")}
 
         # Encoder settings are fixed for the whole recording (the chunks join by stream copy).
-        choice = cfg.encoder if cfg.encoder in ("auto", "cpu", "gpu") else "auto"
-        enc, preset, crf, why = choose_encoder(cfg.codec, choice, self.width, self.height, self.fps,
-                                               saved_speed_table(), None)
+        if cfg.encoder == C.FAKE_GPU_ENCODER and not C.CODECS[cfg.codec]["lossless"]:
+            enc, preset, crf, why = self._fake_gpu_binding(cfg)
+        else:
+            choice = cfg.encoder if cfg.encoder in ("auto", "cpu", "gpu") else "auto"
+            enc, preset, crf, why = choose_encoder(cfg.codec, choice, self.width, self.height, self.fps,
+                                                   saved_speed_table(), None)
         self.encoder_binding = {"encoder": enc, "preset": preset, "crf": crf,
                                 "ffmpeg_version": encoder_service.version_line, "choice": cfg.encoder,
                                 "reason": why, "label": encoder_label(cfg.codec, enc, preset, crf)}
@@ -386,7 +390,7 @@ class Recording:
         writer = RawChunkWriter(rs, encoder_service, self.controller.post_event, self._writer_stop)
         rs.writer = writer
         writer.start()
-        encoder_service.attach(root, self._offer_event)
+        encoder_service.attach(root, self._offer_event, gpu_fail_on_chunk=self._fake_gpu_fault())
         self._queue_event("recording_started",
                           f"{self.width}x{self.height} Mono8 @ {self.fps:g} fps, {cfg.codec} "
                           f"({self.encoder_binding['label']}), duration "
@@ -441,6 +445,13 @@ class Recording:
     def _abort_setup(self) -> None:
         self.state = "failed"
         rs = self.rs
+        key = getattr(self, "_ram_key", None)
+        if key is not None:
+            if rs is not None and rs.writer is not None:     # the writer still drains the pool
+                threading.Thread(target=lambda: (rs.finished.wait(), ram_budget.release(key)),
+                                 name=f"RamRelease-{self.serial}", daemon=True).start()
+            else:
+                ram_budget.release(key)
         if rs is not None and rs.writer is not None:
             self.request_stop("error")
         elif rs is not None:
@@ -689,6 +700,23 @@ class Recording:
         if not ok:
             rs.pool.release(slot)
 
+    def _fake_gpu_binding(self, cfg) -> tuple[str, str, float, str]:
+        from camrec.testing import fake_gpu
+        if not fake_gpu.enabled(self.env):
+            raise CamrecError(f"{self.serial}: encoder 'fakegpu' exists only on a fake rig with fake_gpu set")
+        if cfg.codec != fake_gpu.ENCODER.codec_family:
+            raise CamrecError(f"{self.serial}: the fake GPU encodes {fake_gpu.ENCODER.codec_family} only, "
+                              f"not {cfg.codec}")
+        return C.FAKE_GPU_ENCODER, "safe", float(C.CODECS[cfg.codec]["crf"]), "fake GPU (test rig)"
+
+    def _fake_gpu_fault(self) -> int | None:
+        """The rig's `gpu_fail_on_chunk` for this camera (None on real hardware)."""
+        if self.encoder_binding["encoder"] != C.FAKE_GPU_ENCODER:
+            return None
+        from camrec.testing.rig import FakeRig
+        rig = FakeRig.from_env(self.env)
+        return rig.fault(self.serial).gpu_fail_on_chunk if rig is not None else None
+
     def _check_duration(self, ts: int | None, mono_ns: int) -> None:
         """Frame-exact stop: the frame whose camera time reaches start + duration is the last one (a frame
         covers one period, so N frames cover N periods)."""
@@ -838,6 +866,7 @@ class Recording:
         try:
             self.stop_requested.wait()
             rs.finished.wait()
+            ram_budget.release(self._ram_key)          # the writer is done with the pool
             self.state = "encoding"
             while True:
                 summary = read_json(self.root / "recording_summary.json") or {}

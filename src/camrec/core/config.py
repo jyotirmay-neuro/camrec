@@ -118,8 +118,12 @@ ENCODER_CHOICE_BY_LABEL = {v: k for k, v in ENCODER_CHOICES.items()}
 DEFAULT_ENCODER_CHOICE = "auto"
 
 
+# The fake rig's pretend GPU encoder (camrec.testing.fake_gpu): libx264 underneath, GPU code paths on top.
+FAKE_GPU_ENCODER = "fakegpu"
+
+
 def is_gpu_encoder(enc: str | None) -> bool:
-    return bool(enc) and enc.split("_")[-1] in ("nvenc", "qsv", "amf")
+    return bool(enc) and (enc == FAKE_GPU_ENCODER or enc.split("_")[-1] in ("nvenc", "qsv", "amf"))
 VIDEO_CONTAINER = "mkv"
 JOIN_MARK = "join"               # session.json flag: only v5.3+ sessions are ever joined
 STAGING_DIRNAME = "raw_staging"

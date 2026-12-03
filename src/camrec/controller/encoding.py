@@ -16,11 +16,13 @@ from __future__ import annotations
 import csv
 import json
 import os
+import re
 import threading
 from collections.abc import Callable
 from pathlib import Path
 
 from camrec.controller.results import finalize_summary, is_camrec_recording
+from camrec.core.config import FAKE_GPU_ENCODER
 from camrec.core.encode_service import ChunkEncoder, job_key
 from camrec.core.frames import EventItem
 from camrec.core.log import log
@@ -51,18 +53,22 @@ def append_event(root: Path, ev: EventItem) -> None:
 
 class EncodeService(ChunkEncoder):
     def __init__(self, tools: dict, pause_fn=None, ask_mixed=None, mixed_policy: str = "keep",
-                 post_event=None):
+                 post_event=None, ask_mixed_nowait=None):
         # set before the base class starts its worker thread
         self._sinks: dict[str, EventSink] = {}
+        self._gpu_faults: dict[str, int] = {}       # recording root -> chunk index the fake GPU fails on
         self._sinks_lock = threading.Lock()
         super().__init__(tools, pause_fn=pause_fn, post_event=post_event, ask_mixed=ask_mixed,
-                         mixed_policy=mixed_policy)
+                         mixed_policy=mixed_policy, ask_mixed_nowait=ask_mixed_nowait)
 
     # -- events
-    def attach(self, root: Path, sink: EventSink) -> None:
-        """Route this recording's encoder events through `sink` (the live writer) while it accepts them."""
+    def attach(self, root: Path, sink: EventSink, gpu_fail_on_chunk: int | None = None) -> None:
+        """Route this recording's encoder events through `sink` (the live writer) while it accepts them.
+        `gpu_fail_on_chunk` (fake rigs only): the fake GPU encoder fails on that chunk index."""
         with self._sinks_lock:
             self._sinks[job_key(root)] = sink
+            if gpu_fail_on_chunk is not None:
+                self._gpu_faults[job_key(root)] = int(gpu_fail_on_chunk)
 
     def detach(self, root: Path) -> None:
         with self._sinks_lock:
@@ -87,6 +93,12 @@ class EncodeService(ChunkEncoder):
 
     # -- hooks around v5.4's worker
     def _process(self, job):
+        if job.encoder == FAKE_GPU_ENCODER:
+            with self._sinks_lock:
+                fail = self._gpu_faults.get(job_key(job.final_dir))
+            m = re.search(r"(\d+)$", job.stem)
+            if fail is not None and m and int(m.group(1)) == fail:
+                raise RuntimeError(f"fake GPU encoder failed on {job.stem} (rig fault gpu_fail_on_chunk={fail})")
         super()._process(job)
         self.emit(job.final_dir, "chunk_verified", job.stem)
 

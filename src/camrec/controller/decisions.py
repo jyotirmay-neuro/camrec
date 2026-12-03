@@ -51,6 +51,24 @@ class Decision:
         return self._answer  # type: ignore[return-value]
 
 
+class PendingAnswer:
+    """A worker's non-blocking view of a Decision: poll() -> None while open, else (answer, who); after
+    `timeout_s` the default is taken (recorded as answered by the timeout)."""
+
+    def __init__(self, decision: Decision, timeout_s: float):
+        self.decision = decision
+        self.deadline = time.monotonic() + timeout_s
+        self.timeout_s = timeout_s
+
+    def poll(self) -> tuple[str, str] | None:
+        d = self.decision
+        if not d.answered:
+            if time.monotonic() < self.deadline:
+                return None
+            d.answer(d.default, who=f"no answer within {self.timeout_s:.0f} s (default)")
+        return d.value, d.answered_by  # type: ignore[return-value]
+
+
 class DecisionQueue(list):
     """A list of Decisions (what `Session.decisions` returns) with one question per session-wide kind."""
 

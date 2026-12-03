@@ -344,8 +344,26 @@ host-clock backup (camera unplugged for good mid-run). The stop counts N frames 
 
 **Turns green:** all of `test_p1_multicamera.py`.
 
-- [ ] EncodeService invariants (plan §7.2): per-recording binding, per-camera fallback, parked jobs, cumulative RAM
+- [x] EncodeService invariants (plan §7.2): per-recording binding, per-camera fallback, parked jobs, cumulative RAM
   lock accounting, one decision per session. Vendor lock + `available_cameras()`. Commit + push.
+
+**Status:** done 2026-12-03. All 8 tests in `test_p1_multicamera.py` are green (Phase 1 run: 77 pass; the rest
+belong to Tasks 11–15). Per-recording binding, vendor lock, `available_cameras()` and one decision per session
+were already in place from Task 6. New here:
+- **Parked jobs:** a GPU failure that needs the mixed-encoder answer no longer blocks the shared encoder thread
+  (up to `MIXED_ASK_TIMEOUT_S` in v5.4's flow). The chunk is requeued with a `PendingAnswer` and other cameras keep
+  encoding; the answer (or the CPU default after the timeout) is applied when the chunk comes round again.
+  The fallback is still written only into the failing recording's `session.json` (per camera).
+- **Cumulative RAM locking:** `core/ram_budget.py` sets the working-set minimum from every live pool (+ 64 MiB) on
+  each lock/release, and unlocks a pool once its writer finishes (v5.4 kept only the last pool guaranteed).
+  Windows only; elsewhere pools report `unlocked`.
+- **Join key includes the ffmpeg version** (from each chunk's info JSON).
+- **An approved GPU→CPU fallback counts as mixed** even when every chunk ended up on the CPU (a failure on chunk 0):
+  the video was not made with the encoder the recording was bound to, so it gets the MIXED-ENCODERS tag.
+- **Fake GPU wired end to end:** `encoder="fakegpu"` (fake rigs with `fake_gpu` only, H.264) encodes with libx264
+  under a GPU name; the rig's `gpu_fail_on_chunk` makes it fail on that chunk.
+- Not done here: the frame-tap interface (arrives with its consumer, the GUI preview, Task 14) and
+  `rotate_every` (with offload, plan §7.6).
 
 ### Task 11: Capacity planner and preflight
 

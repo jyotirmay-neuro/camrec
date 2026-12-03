@@ -22,7 +22,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from camrec.controller.decisions import Decision, DecisionQueue
+from camrec.controller.decisions import Decision, DecisionQueue, PendingAnswer
 from camrec.controller.encoding import EncodeService
 from camrec.controller.session import Session
 from camrec.core import config as C
@@ -72,7 +72,8 @@ class Controller:
         self.encoder: EncodeService | None = None
         if self.tools.get("ffmpeg"):
             self.encoder = EncodeService(self.tools, pause_fn=self._encoder_should_pause,
-                                         ask_mixed=self._ask_mixed, post_event=self.post_event)
+                                         ask_mixed=self._ask_mixed, ask_mixed_nowait=self._ask_mixed_nowait,
+                                         post_event=self.post_event)
         else:
             log.error("ffmpeg not found: recordings cannot be encoded (install imageio-ffmpeg or put ffmpeg on PATH)")
 
@@ -143,16 +144,23 @@ class Controller:
                 return s
         return None
 
-    def _ask_mixed(self, job, exc) -> tuple[str, str]:
-        """The GPU failed on a chunk: ask once per session (non-modal), default to the CPU after a timeout."""
+    def _mixed_decision(self, job) -> Decision:
         sess = self._session_of(job.final_dir)
         text = (f"The GPU encoder {job.encoder} failed on {job.final_dir.name}/{job.stem}. Encode the rest of the "
                 "affected recordings on the CPU (the joined video is tagged MIXED-ENCODERS), try the GPU again, "
                 "or keep the RAW and decide later?")
         queue = sess.decisions if sess is not None else self.decisions
-        d = queue.post("mixed_encoders", text, ("cpu", "gpu", "keep"), "cpu")
+        return queue.post("mixed_encoders", text, ("cpu", "gpu", "keep"), "cpu")
+
+    def _ask_mixed(self, job, exc) -> tuple[str, str]:
+        """The GPU failed on a chunk: ask once per session (non-modal), default to the CPU after a timeout."""
+        d = self._mixed_decision(job)
         answer = d.wait(self.mixed_ask_timeout_s)
         return answer, d.answered_by
+
+    def _ask_mixed_nowait(self, job, exc) -> PendingAnswer:
+        """The same question without blocking the encoder: the job is parked until it is answered."""
+        return PendingAnswer(self._mixed_decision(job), self.mixed_ask_timeout_s)
 
     def post_decision(self, kind: str, text: str, default: str, choices=None) -> Decision:
         choices = tuple(choices or (default,))

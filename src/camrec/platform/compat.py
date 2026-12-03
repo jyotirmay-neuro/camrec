@@ -467,6 +467,40 @@ def win_lock_memory(arrays) -> int:
         return 0
 
 
+def win_working_set() -> tuple[int, int] | None:
+    """(minimum, maximum) working-set size of this process, or None (not Windows / failed)."""
+    if not IS_WINDOWS:
+        return None
+    try:
+        mn, mx = ctypes.c_size_t(), ctypes.c_size_t()
+        if not _k32.GetProcessWorkingSetSize(_k32.GetCurrentProcess(), ctypes.byref(mn), ctypes.byref(mx)):
+            return None
+        return mn.value, mx.value
+    except Exception:
+        return None
+
+
+def win_set_working_set(minimum: int, maximum: int) -> bool:
+    if not IS_WINDOWS:
+        return False
+    try:
+        return bool(_k32.SetProcessWorkingSetSize(_k32.GetCurrentProcess(), ctypes.c_size_t(minimum),
+                                                  ctypes.c_size_t(maximum)))
+    except Exception:
+        return False
+
+
+def win_virtual_lock(array, lock: bool = True) -> bool:
+    """VirtualLock (or VirtualUnlock) one numpy array's memory."""
+    if not IS_WINDOWS:
+        return False
+    try:
+        fn = _k32.VirtualLock if lock else _k32.VirtualUnlock
+        return bool(fn(ctypes.c_void_p(array.ctypes.data), ctypes.c_size_t(array.nbytes)))
+    except Exception:
+        return False
+
+
 def fixed_drives() -> list[tuple[str, int]]:
     """[(root, free_bytes)] of local hard disks, largest free space first."""
     out = []

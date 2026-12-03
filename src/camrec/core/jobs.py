@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 # ---------------------------------------------------------------------------
 # Chunk encoder / verifier
@@ -29,6 +30,8 @@ class ChunkJob:
     crf: float | None = None            # quality value of the encoder (CRF / CQ / QP)
     encoder: str = ""                   # ffmpeg encoder; "" = the codec's CPU encoder
     gpu_failures: int = 0
+    pending_decision: Any = None        # camrec: parked until the mixed-encoder question is answered
+    pending_reason: str = ""
 
     @property
     def frame_bytes(self) -> int:

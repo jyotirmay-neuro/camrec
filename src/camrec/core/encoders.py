@@ -10,6 +10,7 @@ from pathlib import Path
 from camrec.core.config import (
     CODECS,
     DEFAULT_PRESET,
+    FAKE_GPU_ENCODER,
     GOP_FRAMES,
     GPU_ENCODERS,
     GPU_PROBE_TIMEOUT_S,
@@ -83,6 +84,8 @@ def gpu_args(encoder: str, variant: str, q: float) -> list[str]:
     keyframe interval, every keyframe an IDR (exact seeking, clean joins)."""
     vf = ["-vf", "scale=in_range=pc:out_range=pc,format=nv12", "-color_range", "pc"]
     q = float(q)
+    if encoder == FAKE_GPU_ENCODER:         # test rigs only: the CPU H.264 path under a GPU name
+        return lossy_args("H264", "veryfast", q)
     hq = variant == "hq"
     if encoder.endswith("_nvenc"):
         return vf + ["-c:v", encoder, "-preset", "p5" if hq else "p4", "-tune", "hq",
