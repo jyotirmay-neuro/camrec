@@ -1,0 +1,58 @@
+"""Qt application entry point. Core and CLI imports stay GUI-free."""
+
+from __future__ import annotations
+
+import sys
+
+from PySide6.QtGui import QAction
+from PySide6.QtWidgets import QApplication, QMainWindow, QTabWidget, QVBoxLayout, QWidget
+
+from camrec.controller import Controller
+from camrec.ui.advanced import AdvancedView
+from camrec.ui.decision_queue import DecisionQueueView
+from camrec.ui.model_library import ModelLibraryWindow
+from camrec.ui.record_view import RecordView
+from camrec.ui.setup_view import SetupView
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, controller: Controller):
+        super().__init__()
+        self.controller = controller
+        self.model_window = None
+        self.setWindowTitle("camrec — camera recorder")
+        self.resize(1000, 740)
+        body = QWidget(self)
+        layout = QVBoxLayout(body)
+        self.tabs = QTabWidget(body)
+        self.tabs.addTab(RecordView(controller), "Record")
+        self.tabs.addTab(SetupView(controller), "Setup")
+        self.tabs.addTab(AdvancedView(controller), "Advanced")
+        layout.addWidget(self.tabs)
+        layout.addWidget(DecisionQueueView(controller))
+        self.setCentralWidget(body)
+        action = QAction("Camera model library", self)
+        action.setObjectName("actionModelLibrary")
+        action.triggered.connect(self.open_model_library)
+        self.menuBar().addAction(action)
+
+    def open_model_library(self):
+        if self.model_window is None:
+            self.model_window = ModelLibraryWindow(self.controller, self)
+        self.model_window.show()
+        self.model_window.raise_()
+
+
+def create_main_window(controller: Controller) -> MainWindow:
+    return MainWindow(controller)
+
+
+def main() -> int:
+    app = QApplication.instance() or QApplication(sys.argv)
+    controller = Controller()
+    window = create_main_window(controller)
+    window.show()
+    try:
+        return app.exec()
+    finally:
+        controller.close()

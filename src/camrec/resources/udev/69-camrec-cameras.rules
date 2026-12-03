@@ -1,0 +1,2 @@
+# Basler USB cameras. uaccess grants the active local session; no world-writable node.
+SUBSYSTEM=="usb", ATTR{idVendor}=="2676", TAG+="uaccess", MODE="0660"

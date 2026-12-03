@@ -409,6 +409,13 @@ open; do not promote the built-in descriptor's sync level until they are recorde
 
 **Turns green:** all SyncLink/synced-group tests in `test_p1_triggered_and_sync.py`, `test_sync_qualification_s1_to_s3`.
 
+**Software status (2026-12-03):** the CRC-8/SMBUS framing and serial transport have sequence, replay,
+reset, and device-clock guards. The simulator drives a pulse train, records independent camera counts,
+and exercises group handshake order and S1–S3 in the hardware-free gate. A physical group cannot run yet:
+the AVR sketch, compiled and checksum-verified firmware, real serial group integration, and board tests
+are outstanding. The simulated reset event does not yet enforce a real segment stop, so this gate is
+open despite the acceptance result.
+
 - [ ] Protocol normative per plan §6.4 (CRC-8/SMBUS, seq, 64-bit µs, REPLAY, watchdog, reset detection).
 - [ ] Handshake per §6.6; `start_stop_in` armed state; S1–S3 qualification. Commit + push.
 
@@ -419,11 +426,21 @@ CLI `doctor linux`, self-check checks.
 
 **Turns green:** platform tests in `test_p1_capacity_platform.py`, `test_sigterm_counts_tail_loss_and_stops_cleanly`.
 
+**Software status (2026-12-03):** Windows keep-awake and service reporting, Linux logind inhibition,
+macOS caffeinate, and Linux doctor/udev guidance are implemented. Windows platform acceptance cases pass;
+the Linux shutdown and device-permission path still needs the Ubuntu gate and a recording PC.
+
 ### Task 15: Qt GUI
 
 **Files:** `src/camrec/ui/{app,record_view,setup_view,advanced,decision_queue,model_library}.py`.
 
 **Turns green:** all `gui` tests in `test_p1_gui_and_build.py`.
+
+**Software status (2026-12-03):** the Qt Record view controls independent cameras, subject IDs,
+free/fixed duration (including 24 h), stop, status and verification. The model library and decision
+queue open without importing Qt in the core. GUI acceptance passes offscreen. Advanced can now
+passively probe a selected camera outside recording. Setup is still a read-only summary; live preview
+and editing advanced nodes are outstanding.
 
 ### Task 16: Lab build
 
@@ -433,10 +450,24 @@ CLI `doctor linux`, self-check checks.
 **Turns green:** `test_installer_is_side_by_side_with_v54`, `test_portable_build_smoke` (slow),
 `test_wheel_builds_and_installs_in_clean_venv` (slow).
 
+**Software status (2026-12-03):** a clean wheel and portable runtime build pass local smoke tests;
+the side-by-side installer has its own path and registry key. The portable bundle now excludes pypylon
+and the imageio-ffmpeg executable per `docs/LICENSING.md`; the recording PC supplies them separately.
+The uninstall command is installed with the bundle; a temporary install/uninstall smoke passed without
+registry writes. Third-party licence notices, end-user installation
+testing and the final release gate remain open; do not publish this bundle yet.
+
 ### Task 17: Phase 1 gate
 
+**Status (2026-12-03):** no real a2A2048 camera, Arduino, or bench measurements are available. The
+hardware soaks and physical line/electrical qualification cannot be claimed. CI has a blocking
+quick gate for pull requests and a blocking full gate on manual dispatch; pushes still run only
+unit tests and the wheel. Keep the long gate manual to avoid repeated Actions runs while the task
+is open. The complete local Windows acceptance gate passed (112 passed, 4 skipped, 60 deselected;
+11m58s). The full Ubuntu run has not yet been verified.
+
 - [ ] `py -m pytest tests/acceptance -m phase1` green on Windows and Ubuntu CI (slow tests included, nightly job).
-- [ ] Make the acceptance job blocking in CI.
+- [x] Make the acceptance job blocking in CI (quick on PR, full on manual dispatch; no long gate on push).
 - [ ] Hardware soaks (plan §13.1 exit 6 and §13.3): 8 h Windows + 8 h Ubuntu with the real a2A2048; synced
   group with a real Arduino running `synclink-avr`.
 - [ ] Release notes; tag only if the owner asks (version stays 0.1 unless told otherwise).

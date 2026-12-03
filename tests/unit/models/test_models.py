@@ -219,10 +219,12 @@ def test_probe_unknown_serial(tmp_path):
         models.probe("NOPE", env=rig.env)
 
 
-def test_sync_qualification_is_task_13(tmp_path):
+def test_sync_qualification_requires_a_wired_device(tmp_path):
     rig = FakeRig(cameras=[a2a()], workdir=tmp_path / "rig")
-    with pytest.raises(CamrecError, match="Task 13"):
-        models.qualify("FAKE0001", scope="sync", env=rig.env)
+    q = models.qualify("FAKE0001", scope="sync", env=rig.env)
+    assert q.level != "L3"
+    assert set(q.tests) == {"S1", "S2", "S3"}
+    assert set(q.tests.values()) == {"not run"}
 
 
 # ---------------------------------------------------------------------------- user library

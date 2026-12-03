@@ -391,7 +391,10 @@ class FakeDevice:
             elif cmd.get("kind") == "host_stall":
                 self.stall(float(cmd.get("for_s", 3.0)))
             elif cmd.get("kind") == "external_pulses":
-                self.external_pulses = {"rate_hz": float(cmd["rate_hz"])}
+                self.external_pulses = {"rate_hz": float(cmd["rate_hz"]), "max_pulses": cmd.get("max_pulses"),
+                                        "missing": cmd.get("missing", [])}
+            elif cmd.get("kind") == "sync_arm":
+                self._pulse_slot = self._pulse_index = 0
             elif cmd.get("kind") == "line_toggles":
                 self.line_toggles[cmd["line"]] = list(cmd["at_frames"])
 
@@ -450,6 +453,9 @@ class FakeDevice:
             missing = set(self.external_pulses.get("missing", ()))
             pauses = self.external_pulses.get("pauses", ())
             while True:
+                if self.external_pulses.get("max_pulses") is not None \
+                        and self._pulse_index >= int(self.external_pulses["max_pulses"]):
+                    raise TimeoutException("pulse train complete")
                 slot = self._pulse_slot
                 self._pulse_slot += 1
                 t = slot / rate

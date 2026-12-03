@@ -129,9 +129,11 @@ class FakeRig:
     def inject(self, serial: str, kind: str, **params) -> None:
         self.control.append({"serial": serial, "kind": kind, **params})
 
-    def start_external_pulses(self, rate_hz: float) -> None:
-        self.external_pulses = {"rate_hz": float(rate_hz)}
-        self.inject(None, "external_pulses", rate_hz=float(rate_hz))
+    def start_external_pulses(self, rate_hz: float, max_pulses: int | None = None,
+                              missing: list[int] | None = None) -> None:
+        self.external_pulses = {"rate_hz": float(rate_hz), "max_pulses": max_pulses, "missing": missing or []}
+        self.inject(None, "external_pulses", rate_hz=float(rate_hz), max_pulses=max_pulses,
+                    missing=missing or [])
 
     def schedule_line_toggles(self, serial: str, line: str, at_frames: list[int]) -> None:
         self.line_toggles.setdefault(serial, {})[line] = list(at_frames)

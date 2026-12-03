@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 from argparse import Namespace
+from dataclasses import asdict
 from pathlib import Path
 
 
@@ -42,6 +43,7 @@ def _ffmpeg_roundtrip(ffmpeg: str) -> tuple[bool, str]:
 def collect(cameras: int | None = None) -> dict:
     from camrec.core.disk import free_bytes
     from camrec.core.ffmpeg import detect_ffmpeg_tools
+    from camrec.platform import services as platform_services
     from camrec.platform.compat import available_ram_bytes
 
     checks: list[dict] = []
@@ -79,6 +81,17 @@ def collect(cameras: int | None = None) -> dict:
         checks.append(_check("disk", "warn", str(exc)))
     if cameras:
         checks.append(_check("capacity", "warn", f"capacity plan for {cameras} camera(s) arrives in Task 11"))
+    for name, status in platform_services().items():
+        services[name] = asdict(status)
+        checks.append(_check(name, "ok" if status.state == "ok" else "warn", status.reason or "available"))
+    if sys.platform.startswith("linux"):
+        path = Path("/sys/module/usbcore/parameters/usbfs_memory_mb")
+        try:
+            limit = int(path.read_text(encoding="ascii").strip())
+            checks.append(_check("usbfs_memory", "ok" if limit >= 1000 else "warn",
+                                 f"usbfs_memory_mb={limit}; use at least 1000 for multiple Basler cameras"))
+        except (OSError, ValueError):
+            checks.append(_check("usbfs_memory", "warn", "usbfs_memory_mb could not be read"))
     return {"checks": checks, "services": services}
 
 

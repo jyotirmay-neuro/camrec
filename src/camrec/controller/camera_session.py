@@ -51,7 +51,7 @@ from camrec.core.util import atomic_write_json, host_ns, mib, read_json, sanitiz
 from camrec.drivers import base
 from camrec.errors import CameraInUse, CamrecError, ProfileError, RefusedByPreflight, SubjectRequired
 from camrec.io_roles import validate as validate_io_roles
-from camrec.platform import acquire_instance_lock
+from camrec.platform import acquire_instance_lock, hold_keep_awake
 from camrec.platform.compat import (
     THREAD_PRIORITY_HIGHEST,
     available_ram_bytes,
@@ -91,6 +91,7 @@ class RecordingConfig:
     pixel_format: str = "Mono8"
     ram_buffer_bytes: int = 0
     roles: dict[str, str] = field(default_factory=dict)
+    start_stop_in: dict[str, Any] | None = None
     settings: dict[str, Any] = field(default_factory=dict)      # camera-scope overrides
 
 
@@ -109,6 +110,10 @@ class CameraSession:
                                       ram_buffer_bytes=session.ram_buffer_bytes)
         self.recordings: list[Recording] = []
         self.match = session.controller.match_descriptor(info)
+        self._arm_started = threading.Event()
+        self._arm_error: BaseException | None = None
+        self._arm_running = False
+        self._armed_discarded = 0
 
     def planned_camera(self) -> dict:
         """What the capacity planner needs about this camera as configured: geometry, fps, codec, duration.
@@ -153,10 +158,15 @@ class CameraSession:
 
         rig = FakeRig.from_env(self.session.controller.env)
         spec = next((s for s in rig.cameras if s.serial == self.serial), None) if rig else None
-        synthetic = bool(spec and (spec.width, spec.height) == (64, 48)
+        synthetic = bool(spec and spec.model in {"a2A2048-114umBAS", "a2A1920-160umBAS"}
+                         and (spec.width, spec.height) == (64, 48)
                          and self.match.descriptor.source == "builtin"
                          and self.match.kind != "provisional")
-        validate_io_roles(roles, self.match.descriptor, self.descriptor_level("sync"), synthetic=synthetic)
+        descriptor = self.match.descriptor
+        if synthetic and not descriptor.get("io.lines"):
+            from camrec.models import load
+            descriptor = load("basler/a2A2048-114umBAS")
+        validate_io_roles(roles, descriptor, self.descriptor_level("sync"), synthetic=synthetic)
 
     def __repr__(self) -> str:
         return f"<CameraSession {self.serial} subject={self.subject_id!r} state={self.state}>"
@@ -168,7 +178,7 @@ class CameraSession:
     @property
     def state(self) -> str:
         rec = self.recording
-        return "idle" if rec is None else rec.state
+        return ("armed" if self._arm_running else "idle") if rec is None else rec.state
 
     @property
     def is_recording(self) -> bool:
@@ -177,7 +187,8 @@ class CameraSession:
 
     def configure(self, duration: Any = _KEEP, clock: str | None = None, codec: str | None = None,
                   encoder: str | None = None, roles: dict | None = None, pixel_format: str | None = None,
-                  chunk_seconds: float | None = None, ram_buffer_bytes: int | None = None, **settings: Any) -> None:
+                  chunk_seconds: float | None = None, ram_buffer_bytes: int | None = None,
+                  start_stop_in: dict | None = None, **settings: Any) -> None:
         """Set how the next recording is made. Every value is validated here (ProfileError naming the key;
         DurationTooLong above 24:00:00), so a bad value never reaches a camera."""
         if self.is_recording:
@@ -186,8 +197,8 @@ class CameraSession:
         if duration is not _KEEP:
             cfg.duration = parse_duration(duration)
         if clock is not None:
-            if clock not in ("free-run", "external"):
-                raise ProfileError(f"clock: {clock!r} is not free-run or external")
+            if clock not in ("free-run", "external", "sync-device"):
+                raise ProfileError(f"clock: {clock!r} is not free-run, external or sync-device")
             cfg.clock = clock
         if codec is not None:
             if codec not in C.CODECS:
@@ -201,6 +212,10 @@ class CameraSession:
             if roles:
                 self._check_roles(dict(roles))
             cfg.roles = dict(roles)
+        if start_stop_in is not None:
+            if start_stop_in.get("mode") not in ("level", "edge") or not start_stop_in.get("device"):
+                raise ProfileError("start_stop_in: needs a device URL and level or edge mode")
+            cfg.start_stop_in = dict(start_stop_in)
         if pixel_format is not None:
             cfg.pixel_format = pixel_format
         if chunk_seconds is not None:
@@ -220,6 +235,7 @@ class CameraSession:
         if self.config.clock != "free-run" and "trigger_in" not in self.config.roles:
             raise ProfileError("clock: external requires a trigger_in line")
         rec = Recording(self, replace(self.config))
+        rec.armed_discarded = self._armed_discarded
         rec.start()
         self.recordings.append(rec)
         if self.config.clock == "external" and wait_for_trigger_s and not start_anyway:
@@ -232,11 +248,65 @@ class CameraSession:
                 raise RefusedByPreflight(f"no trigger on {self.config.roles['trigger_in']} — check the pulse source")
         return rec.root
 
+    def arm(self) -> None:
+        """Acquire and discard frames until the configured device input starts the recording."""
+        from camrec.testing.sync_sim import find
+
+        cfg = self.config.start_stop_in
+        if cfg is None or self.is_recording or self._arm_running:
+            raise CamrecError("arm requires an idle camera with start_stop_in configured")
+        dev = find(cfg["device"])
+        if dev is None:
+            raise CamrecError(f"no sync-device adapter for {cfg['device']!r}")
+        pin = int(cfg["input"])
+        self._arm_running = True
+        self._arm_started.clear()
+        self._arm_error = None
+        self._armed_discarded = 0
+
+        def run():
+            handle = None
+            try:
+                handle = self.session.controller.driver(self.info.vendor).open(self.serial)
+                handle.lock_fixed()
+                handle.apply(base.ImageSettings())
+                handle.enable_metadata(set(base.MetaField))
+                handle.configure_io(base.IoConfig())
+                handle.start(8 * handle.caps.width_max * handle.caps.height_max)
+                while not dev.inputs.get(pin, False):
+                    frame = handle.retrieve(0.1)
+                    if isinstance(frame, base.Frame):
+                        frame.release()
+                        self._armed_discarded += 1
+                    time.sleep(1 / max(1.0, self.config.settings.get("fps") or 30.0))
+                handle.stop()
+                handle.close()
+                handle = None
+                self.start()
+                self._arm_started.set()
+                while dev.inputs.get(pin, False) and self.is_recording:
+                    time.sleep(0.025)
+                self.stop("ttl")
+            except BaseException as exc:
+                self._arm_error = exc
+                self._arm_started.set()
+            finally:
+                if handle is not None:
+                    handle.close()
+                self._arm_running = False
+
+        threading.Thread(target=run, name=f"Arm-{self.serial}", daemon=True).start()
+
     def stop(self, reason: str = "user") -> bool:
         rec = self.recording
         return rec.request_stop(reason) if rec is not None else False
 
     def wait_finished(self, timeout: float | None = None) -> RecordingResult:
+        if self._arm_running and self.recording is None:
+            if not self._arm_started.wait(timeout):
+                raise TimeoutError(f"camera {self.serial}: TTL start was not received")
+            if self._arm_error is not None:
+                raise CamrecError(f"camera {self.serial}: armed start failed: {self._arm_error}")
         rec = self.recording
         if rec is None:
             raise CamrecError(f"camera {self.serial} has not recorded")
@@ -261,12 +331,14 @@ class Recording:
         self.result: RecordingResult | None = None
         self.error: str | None = None
         self.stop_reason: str | None = None
+        self.armed_discarded = 0
 
         self.record_lock = threading.Lock()
         self.stop_requested = threading.Event()
         self.done = threading.Event()
         self._removed = threading.Event()
         self._camera_lock = None
+        self._awake = None
         self._threads: list[threading.Thread] = []
         self._log_handler: logging.Handler | None = None
 
@@ -414,6 +486,10 @@ class Recording:
         marker.write_text(f"pid={os.getpid()}\nhost_utc={utc_iso_ns(time.time_ns())}\n")
         rs.active_lock = marker
         rs.summary_extra = self._summary_fields
+        try:
+            self._awake = hold_keep_awake()
+        except Exception as exc:  # noqa: BLE001 - report a degraded service; keep recording
+            log.warning(f"{info.serial}: keep-awake service unavailable: {exc}")
 
         fh = logging.FileHandler(root / "recording.log", encoding="utf-8")
         fh.setFormatter(logging.Formatter(LOG_FORMAT, LOG_DATEFMT))
@@ -508,6 +584,8 @@ class Recording:
                 pass
         if self._camera_lock is not None:
             self._camera_lock.release()
+        if self._awake is not None and (rs is None or rs.writer is None):
+            self._awake.release()
         self.done.set()
 
     # ------------------------------------------------------------------ events and stop
@@ -938,6 +1016,8 @@ class Recording:
             summary = read_json(self.root / "recording_summary.json") or {}
         finally:
             enc.detach(self.root)
+            if self._awake is not None:
+                self._awake.release()
             if self._log_handler is not None:
                 log.removeHandler(self._log_handler)
         reason = summary.get("stop_reason") or self.stop_reason or "error"
@@ -1018,7 +1098,7 @@ class Recording:
             "duration": self._duration_dict(),
             "stop_reason": self.stop_reason or "error",
             "frames": {"recorded": int(summary.get("frames_recorded") or 0), "missing": sum(losses.values()),
-                       "lost_by_cause": losses},
+                       "armed_discarded": self.armed_discarded, "lost_by_cause": losses},
             "timing": {"nominal_fps": self.fps, "measured_fps": None, "cfr_ok": False},
             "audits": {"ran": ran, "not_run": not_run},
             "joined": {"path": None, "verified": False, "mixed_encoders": False},

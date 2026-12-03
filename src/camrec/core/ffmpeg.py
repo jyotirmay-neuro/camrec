@@ -33,8 +33,8 @@ def _find_exe(name: str) -> str | None:
 
 
 def _bundled_ffmpeg() -> str | None:
-    # Portable build: ffmpeg ships inside the imageio-ffmpeg wheel. Preferred
-    # over PATH so an old ffmpeg installed on a lab PC is never picked up.
+    # Editable installs may have imageio's executable. The portable bundle strips
+    # that binary; imageio can still resolve IMAGEIO_FFMPEG_EXE supplied by the PC.
     try:
         import imageio_ffmpeg
         p = imageio_ffmpeg.get_ffmpeg_exe()

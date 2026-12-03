@@ -390,7 +390,7 @@ def qualify(serial: str, scope: str = "record", env: Mapping[str, str] | None = 
             duration_s: float = R3_SECONDS, prompt: Callable[[str], None] | None = None,
             sync_device: str | None = None, roles=None) -> Qualification:
     if scope == "sync":
-        raise CamrecError("sync qualification (S1-S6) arrives with Phase 1 Task 13")
+        return _qualify_sync(serial, full_env(env), library, sync_device, roles)
     if scope != "record":
         raise CamrecError(f"unknown qualification scope {scope!r} (record or sync)")
     env = full_env(env)
@@ -415,4 +415,65 @@ def qualify(serial: str, scope: str = "record", env: Mapping[str, str] | None = 
     _r4(q, info, env)
     q.tests = {t: q.tests.get(t, "not run") for t in RECORD_TESTS}
     q.level = "L3" if q.passed else ("L2" if not pr.conflicts else "L1")
+    return q
+
+
+def _qualify_sync(serial: str, env: Mapping[str, str], library, sync_device: str | None,
+                  roles) -> Qualification:
+    """S1–S3 on the synthetic SyncLink rig. Physical L3 needs the bench battery and its evidence."""
+    from camrec.testing.sync_sim import find as find_simulated
+
+    info = find_device(serial, env)
+    match = match_device(info, library)
+    q = Qualification(serial, "sync", match.descriptor.id, roles=set(roles or ()))
+    dev = find_simulated(sync_device or "")
+    if dev is None or serial not in dev.wires:
+        q.tests = {t: "not run" for t in ("S1", "S2", "S3")}
+        q.details["S1"] = "a wired SyncLink test device is required"
+        return q
+    trigger, feedback = dev.wires[serial]
+    handle = get_driver(info.vendor, env).open(serial)
+    try:
+        hello = dev.hello()
+        if hello["protocol_major"] != 1:
+            q.tests = {t: "fail" for t in ("S1", "S2", "S3")}
+            q.details["S1"] = "SyncLink major version mismatch"
+            return q
+        dev.configure(30.0)
+        handle.lock_fixed()
+        handle.apply(base.ImageSettings(fps=30.0, exposure_us=1000.0))
+        handle.configure_io(base.IoConfig(roles={"trigger_in": trigger, "exposure_out": feedback},
+                                          clock="external"))
+        have = handle.enable_metadata({base.MetaField.COUNTER, base.MetaField.FRAME_ID,
+                                       base.MetaField.TIMESTAMP})
+        q.tests["S3"] = "pass" if handle.raw_node("LineSource").value == "ExposureActive" else "fail"
+        q.details["S3"] = "simulated exposure output configured and read back; physical feedback needs bench evidence"
+        dev.arm()
+        handle.start(handle.caps.width_max * handle.caps.height_max * 32)
+        dev.run(30.0, 2.0)
+        first = _grab(handle, frames=60, timeout_s=0.3, max_timeouts=2)
+        handle.stop()
+        dev.stop()
+        counts = [m.trigger_counter for m in first.metas]
+        q.tests["S1"] = "pass" if base.MetaField.COUNTER in have and counts == list(range(60)) else "fail"
+        q.details["S1"] = f"{len(counts)} camera counter values for 60 simulated pulses"
+        dev.faults["missing_pulses"] = [2, 3]
+        dev.arm()
+        handle.start(handle.caps.width_max * handle.caps.height_max * 32)
+        dev.run(30.0, 1.0)
+        second = _grab(handle, frames=28, timeout_s=0.3, max_timeouts=2)
+        handle.stop()
+        dev.stop()
+        counters = [m.trigger_counter for m in second.metas]
+        gaps = sum(max(0, b - a - 1) for a, b in zip(counters, counters[1:], strict=False))
+        q.tests["S2"] = "pass" if gaps == 2 else "fail"
+        q.details["S2"] = f"counter detected {gaps} missing simulated trigger pulses"
+    except Exception as exc:  # noqa: BLE001 - qualification must report the failed bench step
+        for test in ("S1", "S2", "S3"):
+            q.tests.setdefault(test, "fail")
+        q.details["S1"] = f"{type(exc).__name__}: {exc}"
+    finally:
+        handle.close()
+        dev.faults.pop("missing_pulses", None)
+    q.level = "L3" if q.passed else "L1"
     return q

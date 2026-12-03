@@ -46,7 +46,7 @@ jobs:
       - name: Create the dev environment (.venv, docs/DEVELOPMENT.md)
         shell: bash
         run: |
-          uv venv --python ${{ matrix.python }} .venv
+          uv venv --seed --python ${{ matrix.python }} .venv
           if [ "$RUNNER_OS" = "Windows" ]; then echo "PY=.venv/Scripts/python.exe" >> "$GITHUB_ENV"; else echo "PY=.venv/bin/python" >> "$GITHUB_ENV"; fi
 
       - name: Install camrec (editable) with dev, gui and basler extras
@@ -65,9 +65,13 @@ jobs:
         shell: bash
         run: $PY -m build --wheel --outdir dist
 
-      # The Phase 1 acceptance gate is expected to be red until Phase 1 Task 17 makes it blocking.
-      - name: Phase 1 acceptance (non-blocking until Task 17; pull requests and manual runs only)
-        if: github.event_name != 'push'
-        continue-on-error: true
+      - name: Phase 1 quick acceptance (blocking on pull requests)
+        if: github.event_name == 'pull_request'
         shell: bash
         run: $PY -m pytest tests/acceptance -m "phase1 and not slow" -q --timeout 600 -p no:cacheprovider
+
+      # Full gate is deliberately manual to avoid paying for the slow portable build on every push.
+      - name: Phase 1 full acceptance (blocking on manual runs)
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: $PY -m pytest tests/acceptance -m phase1 -q --timeout 3600 -p no:cacheprovider

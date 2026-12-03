@@ -1,0 +1,17 @@
+name = "synclink-avr"
+protocol_major = 1
+protocol_minor = 0
+boards = ["Arduino Uno", "Arduino Nano", "Arduino Mega"]
+fqbn = "arduino:avr:uno"
+
+[caps]
+max_pulse_hz = 200
+tick_hz = 1000000
+counter_bits = 64
+hw_capture_inputs = 1
+isr_inputs = 2
+edge_res_us = 8
+link_bytes_per_s = 11000
+
+# A firmware table with a verified SHA-256 is added only after a real binary is built.
+# Until then `camrec flash` refuses to touch a board.

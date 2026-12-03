@@ -4,10 +4,10 @@ A behaviour-video recorder for machine-vision cameras that **never loses a frame
 is written RAW first, every frame is verified after encoding before its RAW is deleted, every loss is
 counted with its cause, and timing comes from the camera's own clock.
 
-> **Status: planning; Phase 1 not started. Version 0.1** (bumped only when the owner asks). The working program today is the single-file
-> **Basler IR Recorder v5.4** (`basler_ir_recorder.py`, user guide in
-> [docs/user_guide_v5.4.md](docs/user_guide_v5.4.md)). It is imported here unchanged as the baseline.
-> The lab's production copy stays in its original folder and is not affected by work in this repo.
+> **Status: Phase 1 software under validation; physical qualification pending. Version 0.1.**
+> The legacy single-file **Basler IR Recorder v5.4** (`basler_ir_recorder.py`,
+> [user guide](docs/user_guide_v5.4.md)) remains the baseline. The lab's production copy
+> stays in its original folder. This build is not yet a qualified replacement for real camera or sync hardware.
 
 ## Where it is going (v6)
 
