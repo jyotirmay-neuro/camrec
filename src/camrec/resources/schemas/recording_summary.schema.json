@@ -1,0 +1,265 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://github.com/jyotirmay-neuro/camrec/schemas/1.0/recording_summary.schema.json",
+ "title": "camrec recording_summary.json (one per camera recording)",
+ "type": "object",
+ "required": [
+  "schema_version",
+  "app_version",
+  "camera",
+  "descriptor",
+  "duration",
+  "stop_reason",
+  "frames",
+  "timing",
+  "audits",
+  "joined",
+  "encoder",
+  "ram_pool"
+ ],
+ "properties": {
+  "schema_version": {
+   "type": "string",
+   "pattern": "^\\d+\\.\\d+$",
+   "description": "SemVer major.minor; major = breaking"
+  },
+  "app_version": {
+   "type": "string"
+  },
+  "camera": {
+   "type": "object",
+   "required": [
+    "vendor",
+    "model",
+    "serial"
+   ],
+   "properties": {
+    "vendor": {
+     "type": "string"
+    },
+    "model": {
+     "type": "string"
+    },
+    "serial": {
+     "type": "string"
+    }
+   }
+  },
+  "descriptor": {
+   "type": "object",
+   "required": [
+    "id",
+    "revision",
+    "content_hash",
+    "level_record",
+    "level_sync"
+   ],
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "revision": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "content_hash": {
+     "type": "string",
+     "pattern": "^[0-9a-f]{64}$"
+    },
+    "level_record": {
+     "type": "string"
+    },
+    "level_sync": {
+     "type": "string"
+    }
+   }
+  },
+  "duration": {
+   "type": "object",
+   "required": [
+    "mode",
+    "seconds"
+   ],
+   "properties": {
+    "mode": {
+     "enum": [
+      "fixed",
+      "free"
+     ]
+    },
+    "seconds": {
+     "type": [
+      "number",
+      "null"
+     ],
+     "minimum": 1,
+     "maximum": 86400
+    }
+   }
+  },
+  "stop_reason": {
+   "enum": [
+    "duration_reached",
+    "user",
+    "disk_reserve",
+    "shutdown",
+    "camera_lost",
+    "error",
+    "ttl",
+    "schedule"
+   ]
+  },
+  "frames": {
+   "type": "object",
+   "required": [
+    "recorded",
+    "missing",
+    "lost_by_cause"
+   ],
+   "properties": {
+    "recorded": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "missing": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "armed_discarded": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "lost_by_cause": {
+     "type": "object",
+     "required": [
+      "missed_trigger",
+      "transport",
+      "host",
+      "camera",
+      "shutdown",
+      "disk_full"
+     ],
+     "properties": {
+      "missed_trigger": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "transport": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "host": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "camera": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "shutdown": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "disk_full": {
+       "type": "integer",
+       "minimum": 0
+      }
+     }
+    }
+   }
+  },
+  "timing": {
+   "type": "object",
+   "required": [
+    "nominal_fps",
+    "measured_fps",
+    "cfr_ok"
+   ],
+   "properties": {
+    "nominal_fps": {
+     "type": "number"
+    },
+    "measured_fps": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "cfr_ok": {
+     "type": "boolean"
+    }
+   }
+  },
+  "audits": {
+   "type": "object",
+   "required": [
+    "ran",
+    "not_run"
+   ],
+   "properties": {
+    "ran": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "not_run": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  "joined": {
+   "type": "object",
+   "required": [
+    "path",
+    "verified",
+    "mixed_encoders"
+   ],
+   "properties": {
+    "path": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "verified": {
+     "type": "boolean"
+    },
+    "mixed_encoders": {
+     "type": "boolean"
+    }
+   }
+  },
+  "encoder": {
+   "type": "object",
+   "required": [
+    "name",
+    "preset",
+    "crf",
+    "ffmpeg_version"
+   ]
+  },
+  "ram_pool": {
+   "type": "object",
+   "required": [
+    "bytes",
+    "lock"
+   ],
+   "properties": {
+    "bytes": {
+     "type": "integer"
+    },
+    "lock": {
+     "enum": [
+      "locked",
+      "partial",
+      "unlocked"
+     ]
+    }
+   }
+  }
+ }
+}

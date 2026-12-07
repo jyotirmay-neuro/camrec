@@ -1,0 +1,27 @@
+schema = "camdesc"
+schema_version = 1
+id = "basler/_family/ace2-usb-mono"
+revision = 1
+inherits = "basler/_dialect/ace2-usb"
+
+[meta]
+title = "Basler ace 2 USB3 mono family (a2A*um*)"
+notes = """Family glob: catches ace 2 USB mono models that have no descriptor of their own. Its level is capped
+at L2 ("inferred") for whatever model it catches; sensor geometry and limits come from the camera."""
+
+[match]
+vendor = "basler"
+model_glob = "a2A*um*"
+interfaces = ["usb3"]
+routes = ["pylon", "gentl"]
+
+[identity]
+color = "mono"
+shutter = "global"
+
+[sensor]
+width_px = "to_probe"
+height_px = "to_probe"
+
+[controls]
+exposure = { min_us = "to_probe", max_us = "to_probe" }

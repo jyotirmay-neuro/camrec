@@ -1,0 +1,73 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "camrec"
+dynamic = ["version"]
+description = "Behaviour-video recorder for machine-vision cameras: every frame verified, every loss counted"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
+authors = [{ name = "camrec contributors" }]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Topic :: Scientific/Engineering",
+]
+dependencies = [
+    "numpy>=1.26,<3",
+    "opencv-python-headless>=4.11,<5; sys_platform == 'darwin'",
+    "opencv-python-headless>=4.11,<6; sys_platform != 'darwin'",
+    "pillow>=10",
+    "imageio-ffmpeg>=0.6,<0.7",   # ffmpeg 7.1, as qualified for v5.4; the 9.x bump is Phase 2 Task 4
+    "platformdirs>=4",
+    "psutil>=5.9",
+    "tomlkit>=0.12",
+    "tomli>=2; python_version < '3.11'",
+    "jsonschema>=4",
+    "pyserial>=3.5",
+]
+
+[project.optional-dependencies]
+basler = ["pypylon>=26.8"]
+gui = ["PySide6-Essentials>=6.7"]
+linux = ["jeepney>=0.8"]
+dev = ["pytest>=8", "pytest-qt>=4.4", "pytest-timeout>=2.3", "ruff>=0.6", "build>=1.2"]
+
+[project.scripts]
+camrec = "camrec.cli:main"
+
+[project.gui-scripts]
+camrec-gui = "camrec.cli:gui_main"
+
+[project.urls]
+Repository = "https://github.com/jyotirmay-neuro/camrec"
+
+[tool.hatch.version]
+path = "src/camrec/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/camrec"]
+
+[tool.hatch.build.targets.sdist]
+exclude = [".venv", "dist", ".github"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/unit"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+extend-exclude = ["src/camrec/testing/legacy/v54.py", "basler_ir_recorder_v4_0.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["camrec"]
+known-local-folder = ["helpers"]

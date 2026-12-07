@@ -1,0 +1,206 @@
+"""SyncLink device selection and the serial group's physical pin mapping.
+
+Serial URLs require explicit wiring, for example
+``serial://COM3?trigger_pin=2&feedback_CAM123=3`` on Windows or
+``serial:///dev/ttyACM0?trigger_pin=2&feedback_CAM123=3`` on Linux.
+Camera ``trigger_in`` and ``exposure_out`` roles name camera lines, not board pins.
+"""
+
+from __future__ import annotations
+
+import csv
+import os
+import threading
+import time
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from camrec.errors import CamrecError
+from camrec.sync.host import DeviceClockReset, SequenceGap, SerialSyncLink
+from camrec.testing.sync_sim import find as find_simulated
+
+
+def _pin(value: str) -> int:
+    try:
+        pin = int(value)
+    except ValueError as exc:
+        raise CamrecError(f"invalid SyncLink board pin {value!r}") from exc
+    if not 2 <= pin <= 13:
+        raise CamrecError(f"SyncLink AVR pin {pin} must be in 2..13")
+    return pin
+
+
+def find(url: str):
+    simulated = find_simulated(url)
+    if simulated is not None:
+        return simulated
+    parsed = urlsplit(url)
+    if parsed.scheme != "serial":
+        return None
+    port = parsed.netloc + parsed.path
+    if not port:
+        raise CamrecError("serial SyncLink URL needs a port")
+    query = parse_qs(parsed.query, strict_parsing=True)
+    if any(len(values) != 1 for values in query.values()):
+        raise CamrecError("SyncLink pin assignments must be unique")
+    allowed = {"trigger_pin", "width_us"}
+    unknown = [key for key in query if key not in allowed and not key.startswith("feedback_")]
+    if unknown:
+        raise CamrecError(f"unknown SyncLink URL parameters: {', '.join(unknown)}")
+    if "trigger_pin" not in query:
+        raise CamrecError("serial SyncLink URL needs trigger_pin")
+    trigger = _pin(query["trigger_pin"][0])
+    feedback = {key.removeprefix("feedback_"): _pin(value[0]) for key, value in query.items()
+                if key.startswith("feedback_")}
+    if not feedback or "" in feedback or len({trigger, *feedback.values()}) != len(feedback) + 1:
+        raise CamrecError("each camera needs a distinct feedback pin, separate from trigger_pin")
+    try:
+        width_us = int(query.get("width_us", ["100"])[0])
+    except ValueError as exc:
+        raise CamrecError("width_us must be an integer") from exc
+    if not 0 < width_us < 1_000_000:
+        raise CamrecError("width_us is outside the SyncLink pack limit")
+    return SerialGroupDevice(port, trigger, feedback, width_us)
+
+
+class SerialGroupDevice:
+    """One serial port per group; logs the actual device stream to disk."""
+
+    def __init__(self, port: str, trigger_pin: int, feedback_pins: dict[str, int], width_us: int,
+                 link: SerialSyncLink | None = None):
+        self.port = port
+        self.trigger_pin = trigger_pin
+        self.feedback_pins = feedback_pins
+        self.width_us = width_us
+        self.link = link
+        self.wires: dict[str, tuple[str, str]] = {}
+        self.faults: dict = {}
+        self.total_pulses = 0
+        self.totals_verified = False
+        self._stop_sent = False
+        self.events: list[tuple[int, str, str, str]] = []
+        self.reset = False
+        self.error: Exception | None = None
+        self._stop = threading.Event()
+        self._reader: threading.Thread | None = None
+        self._duration_s = 0.0
+        self._log_path: Path | None = None
+
+    def wire(self, serial: str, trigger_line: str, exposure_line: str) -> None:
+        if serial not in self.feedback_pins:
+            raise CamrecError(f"serial SyncLink URL needs feedback_{serial}=<board pin>")
+        self.wires[serial] = (trigger_line, exposure_line)
+
+    def hello(self) -> dict:
+        if self.link is None:
+            self.link = SerialSyncLink(self.port, timeout=0.25)
+        deadline = time.monotonic() + 3.0
+        while True:
+            try:
+                reply = self.link.hello()
+                break
+            except TimeoutError:
+                if time.monotonic() >= deadline:
+                    raise
+        if len(reply.fields) < 4:
+            raise CamrecError("SyncLink HELLO lacks protocol, clock, counter and uid")
+        return {"protocol_major": int(reply.fields[0].split(".")[0]),
+                "tick_hz": int(reply.fields[1]), "counter_bits": int(reply.fields[2]),
+                "uid": reply.fields[-1]}
+
+    def configure(self, rate_hz: float) -> None:
+        self.link.configure_output(self.trigger_pin, "trigger", round(rate_hz * 1000), self.width_us)
+        for serial in self.wires:
+            self.link.send("CFG", "IN", self.feedback_pins[serial],
+                           f"role=feedback_{serial}", "edge=rising")
+
+    def arm(self) -> None:
+        self.link.arm()
+        self.total_pulses = 0
+        self.totals_verified = False
+        self._stop_sent = False
+        self.reset = False
+        self.error = None
+        self._stop.clear()
+
+    def attach_log(self, folder: Path) -> None:
+        self._log_path = Path(folder) / "sync_events.csv"
+
+    def run(self, rate_hz: float, duration_s: float) -> None:
+        if self._log_path is None:
+            raise CamrecError("SyncLink log folder is not set")
+        self._duration_s = duration_s
+        self.link.run()
+        self._reader = threading.Thread(target=self._read_loop, name="SyncLink-reader", daemon=True)
+        self._reader.start()
+
+    def _read_loop(self) -> None:
+        deadline = time.monotonic() + self._duration_s
+        try:
+            with open(self._log_path, "w", newline="", encoding="utf-8") as fh:
+                writer = csv.writer(fh)
+                writer.writerow(("seq", "type", "pulse_index", "t_us"))
+                last_sync = time.monotonic()
+                while not self._stop.is_set() and time.monotonic() < deadline:
+                    try:
+                        msg = self.link.read()
+                    except TimeoutError:
+                        continue
+                    except SequenceGap as gap:
+                        self.link.replay(gap.expected)
+                        continue
+                    if msg.kind == "P" and msg.fields:
+                        self.total_pulses = max(self.total_pulses, int(msg.fields[0]) + 1)
+                    elif msg.kind == "PB" and len(msg.fields) >= 2:
+                        self.total_pulses = max(self.total_pulses, int(msg.fields[0]) + int(msg.fields[1]))
+                    writer.writerow((msg.seq, msg.kind, msg.fields[0] if msg.fields else "",
+                                     msg.fields[-1] if msg.fields else ""))
+                    if time.monotonic() - last_sync >= 1:
+                        fh.flush()
+                        os.fsync(fh.fileno())
+                        last_sync = time.monotonic()
+                fh.flush()
+                os.fsync(fh.fileno())
+                self.link.stop()
+                self._stop_sent = True
+                totals_deadline = time.monotonic() + 2.0
+                while time.monotonic() < totals_deadline:
+                    try:
+                        msg = self.link.read()
+                    except TimeoutError:
+                        continue
+                    if msg.kind == "TOTAL" and len(msg.fields) == 1:
+                        total = int(msg.fields[0])
+                        if total < self.total_pulses:
+                            raise CamrecError("SyncLink TOTAL is below the observed pulse count")
+                        self.total_pulses = total
+                        self.totals_verified = True
+                        writer.writerow((msg.seq, msg.kind, total, ""))
+                        fh.flush()
+                        os.fsync(fh.fileno())
+                        break
+                if not self.totals_verified:
+                    raise CamrecError("SyncLink STOP returned no exact TOTAL pulse count")
+        except DeviceClockReset as exc:
+            self.reset = True
+            self.error = exc
+        except Exception as exc:  # noqa: BLE001 - passed to the group after stopping the camera
+            self.error = exc
+        finally:
+            if not self._stop_sent:
+                try:
+                    self.link.stop()
+                except Exception as exc:  # noqa: BLE001
+                    self.error = self.error or exc
+            self._stop.set()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._reader is not None and self._reader is not threading.current_thread():
+            self._reader.join(timeout=3)
+        if self.link is not None:
+            self.link.close()
+
+    def wait_stopped(self) -> None:
+        if self._reader is not None:
+            self._reader.join()

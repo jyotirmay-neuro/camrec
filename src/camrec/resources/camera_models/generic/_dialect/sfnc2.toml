@@ -1,0 +1,89 @@
+schema = "camdesc"
+schema_version = 1
+id = "generic/_dialect/sfnc2"
+revision = 1
+abstract = true
+
+[meta]
+title = "Generic SFNC 2.x dialect"
+notes = """Base of every dialect, and the preset a provisional (unknown) camera uses. Probeable fields are
+"to_probe": the camera fills them at connect time."""
+
+[identity]
+dialect = "generic.sfnc2"
+family = "to_probe"
+scan_type = "areascan"
+color = "to_probe"
+
+[sensor]
+width_px = "to_probe"
+height_px = "to_probe"
+
+[roi]
+write_order = ["OffsetX=0", "OffsetY=0", "Width", "Height", "OffsetX", "OffsetY"]
+
+[[pixel.formats]]
+pfnc = "Mono8"
+vendor_name = "Mono8"
+container_bits = 8
+significant_bits = 8
+packing = "none"
+ffmpeg_pix_fmt = "gray"
+
+[timing]
+tick_hz = "to_probe"
+timestamp_bits = 64
+latch_point = "unknown"
+
+[metadata]
+frame_id_source = "block_id"
+frame_id_bits = 64
+block_id_bits = 64
+frame_id_counts_internal_drops = "unknown"
+line_status_latch = "unknown"
+crc_kind = "none"
+
+[metadata.chunks]
+timestamp = { selector = "Timestamp", data_node = "ChunkTimestamp" }
+frame_id = { selector = "FrameID", data_node = "ChunkFrameID" }
+exposure_time = { selector = "ExposureTime", data_node = "ChunkExposureTime" }
+gain = { selector = "Gain", data_node = "ChunkGain" }
+
+[nodes]
+exposure_time = { candidates = ["ExposureTime", "ExposureTimeAbs"], kind = "float_us" }
+gain = { candidates = ["Gain", "GainRaw"], kind = "float_db" }
+frame_rate = { candidates = ["AcquisitionFrameRate", "AcquisitionFrameRateAbs"], kind = "float_us" }
+frame_rate_enable = { candidates = ["AcquisitionFrameRateEnable"], kind = "bool" }
+resulting_frame_rate = { candidates = ["ResultingFrameRate", "AcquisitionResultingFrameRate"], kind = "float_us" }
+acquisition_mode = { candidates = ["AcquisitionMode"], kind = "enum" }
+trigger_selector = { candidates = ["TriggerSelector"], kind = "enum" }
+trigger_mode = { candidates = ["TriggerMode"], kind = "enum" }
+line_selector = { candidates = ["LineSelector"], kind = "enum" }
+user_set_selector = { candidates = ["UserSetSelector"], kind = "enum" }
+
+[controls]
+exposure = { min_us = "to_probe", max_us = "to_probe" }
+gain = { kind = "db", min = "to_probe", max = "to_probe" }
+frame_rate = { present = "to_probe", enable_type = "bool" }
+
+[defaults]
+exposure_us = 10000
+gain_db = 0.0
+fps = 30
+
+[processing]
+autos_off = [
+    { node = "ExposureAuto", off_value = "Off" },
+    { node = "GainAuto", off_value = "Off" },
+    { node = "BalanceWhiteAuto", off_value = "Off" },
+]
+neutral = [
+    { node = "LUTEnable", value = false },
+    { node = "Gamma", value = 1.0, tol = 1e-3 },
+]
+
+[transport]
+buffers = { min_count = 50, max_count = 600, target_bytes = 268435456, handling_mode = "OldestFirst" }
+
+[baseline]
+user_set = "Default"
