@@ -10,7 +10,7 @@ counted with its cause, and timing comes from the camera's own clock.
 ## What it supports
 
 - Independent Basler camera recordings, subject IDs, fixed or free duration, RAW-first writing,
-  per-chunk verification, recovery, and completeness checks.
+  frame-preserving file rotation, per-chunk verification, recovery, and completeness checks.
 - A camera-model library with probe and qualification tools. Models without required evidence retain
   limited capabilities.
 - A Qt (PySide6) interface and headless TOML profiles. Simulated synced groups are testable without
@@ -25,6 +25,7 @@ counted with its cause, and timing comes from the camera's own clock.
 - **macOS source install:** [docs/INSTALL_MACOS.md](docs/INSTALL_MACOS.md) (best-effort; no Mac validation yet).
 - **Tests:** `.venv/Scripts/python.exe -m pytest tests/unit` on Windows, or
   `.venv/bin/python -m pytest tests/unit` on Linux and macOS. Hardware acceptance is still due.
+- **Physical tests due:** [docs/HARDWARE_VALIDATION.md](docs/HARDWARE_VALIDATION.md).
 
 The project name is **camrec**.
 

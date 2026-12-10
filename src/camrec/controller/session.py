@@ -188,7 +188,8 @@ class Session:
             res = rec.result
             cams.append({"serial": rec.serial, "vendor": rec.info.vendor, "model": rec.info.model,
                          "subject_id": rec.cam.subject_id, "folder": rec.root.name, "state": rec.state,
-                         "stop_reason": res.stop_reason if res else None})
+                         "stop_reason": res.stop_reason if res else None,
+                         "rotated_folders": [part.root.name for part in rec.parts]})
         data = {"app_version": __version__, "vendor": self.vendor, "session": self.name,
                 "cameras": cams, "groups": [], "capacity": self.capacity}
         atomic_write_json(self.folder / "session_group.json", stamp(data))
@@ -216,7 +217,7 @@ class Session:
             return list(self._recordings)
 
     def owns(self, root: Path) -> bool:
-        return any(rec.root == Path(root) for rec in self.recordings())
+        return any(any(part.root == Path(root) for part in rec.parts) for rec in self.recordings())
 
     def stop_all(self, reason: str = "user") -> None:
         for cam in self.cameras.values():

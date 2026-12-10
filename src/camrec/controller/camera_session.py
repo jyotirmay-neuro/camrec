@@ -88,6 +88,7 @@ class RecordingConfig:
     codec: str = C.DEFAULT_CODEC
     encoder: str = C.DEFAULT_ENCODER_CHOICE
     chunk_minutes: float = C.DEFAULT_CHUNK_MINUTES
+    rotate_every: str = "off"
     pixel_format: str = "Mono8"
     ram_buffer_bytes: int = 0
     roles: dict[str, str] = field(default_factory=dict)
@@ -188,7 +189,7 @@ class CameraSession:
     def configure(self, duration: Any = _KEEP, clock: str | None = None, codec: str | None = None,
                   encoder: str | None = None, roles: dict | None = None, pixel_format: str | None = None,
                   chunk_seconds: float | None = None, ram_buffer_bytes: int | None = None,
-                  start_stop_in: dict | None = None, **settings: Any) -> None:
+                  start_stop_in: dict | None = None, rotate_every: str | None = None, **settings: Any) -> None:
         """Set how the next recording is made. Every value is validated here (ProfileError naming the key;
         DurationTooLong above 24:00:00), so a bad value never reaches a camera."""
         if self.is_recording:
@@ -222,6 +223,16 @@ class CameraSession:
             cfg.chunk_minutes = float(chunk_seconds) / 60.0
         if ram_buffer_bytes is not None:
             cfg.ram_buffer_bytes = int(ram_buffer_bytes)
+        if rotate_every is not None:
+            from camrec.settings.profiles import _ROTATE_RE
+            if not isinstance(rotate_every, str) or not _ROTATE_RE.fullmatch(rotate_every):
+                raise ProfileError("rotate_every: use 'off', '<hours>h' or 'at HH:MM'")
+            if (rotate_every.endswith("h") and float(rotate_every[:-1]) <= 0) or (
+                rotate_every.startswith("at ") and
+                (int(rotate_every[3:5]) > 23 or int(rotate_every[6:8]) > 59)
+            ):
+                raise ProfileError("rotate_every: interval must be positive and time must be HH:MM")
+            cfg.rotate_every = rotate_every
         for name, value in settings.items():
             if name not in CAMERA_SETTINGS:
                 raise ProfileError(f"{name}: not a camera setting ({', '.join(CAMERA_SETTINGS)})")
@@ -329,6 +340,8 @@ class Recording:
         self.rs: RecordingSession | None = None
         self.handle = None
         self.result: RecordingResult | None = None
+        self.results: list[RecordingResult] = []
+        self.parts: list[RecordingSession] = []
         self.error: str | None = None
         self.stop_reason: str | None = None
         self.armed_discarded = 0
@@ -366,6 +379,11 @@ class Recording:
         self.rec_start_mono_ns: int | None = None
         self._seg_t0_ticks: int | None = None
         self._seg_base_ns = 0
+        self._part_start_mono_ns: int | None = None
+        self._next_rotation_system_ns: int | None = None
+        self._part_stats_start: dict[str, int | float] = {}
+        self._part_outage_start = 0
+        self._clock_anchors: dict[int, dict] = {}
 
     # ------------------------------------------------------------------ setup
 
@@ -428,6 +446,10 @@ class Recording:
         pool_bytes = cfg.ram_buffer_bytes or ctl.auto_pool_bytes()
         n = max(C.POOL_MIN_FRAMES, min(int(pool_bytes // fb), int(self.fps * POOL_MAX_SECONDS)))
         avail = available_ram_bytes()
+        from camrec.testing.rig import FakeRig
+        rig = FakeRig.from_env(self.env)
+        if rig is not None:
+            avail = int((rig.machine or {}).get("ram_available_bytes", 4 << 30))
         if avail is not None and n * fb + C.RAM_HEADROOM_BYTES > avail:
             n2 = int((avail - C.RAM_HEADROOM_BYTES) // fb)
             if n2 < C.POOL_MIN_FRAMES:
@@ -482,13 +504,15 @@ class Recording:
                     "chunk_minutes": cfg.chunk_minutes, "subject_id": self.cam.subject_id}
         rs = self.rs = RecordingSession(root, self.width, self.height, self.fps, cfg.chunk_minutes, 0, pool,
                                         camera_info, settings, codec=cfg.codec, preset=preset, crf=crf, encoder=enc)
+        self.parts.append(rs)
+        rs.owns_pool = cfg.rotate_every == "off"
         rs.staging.mkdir(parents=True, exist_ok=True)
         marker = acquire_instance_lock(rs.staging / C.ACTIVE_MARKER)
         if marker is None:          # a brand-new folder: cannot happen unless something is badly wrong
             raise CamrecError(f"{root}: could not take the recording lock")
         marker.write_text(f"pid={os.getpid()}\nhost_utc={utc_iso_ns(time.time_ns())}\n")
         rs.active_lock = marker
-        rs.summary_extra = self._summary_fields
+        rs.summary_extra = lambda summary, part=rs: self._summary_fields(summary, part)
         try:
             self._awake = hold_keep_awake()
         except Exception as exc:  # noqa: BLE001 - report a degraded service; keep recording
@@ -510,7 +534,8 @@ class Recording:
         writer = RawChunkWriter(rs, encoder_service, self.controller.post_event, self._writer_stop)
         rs.writer = writer
         writer.start()
-        encoder_service.attach(root, self._offer_event, gpu_fail_on_chunk=self._fake_gpu_fault())
+        encoder_service.attach(root, lambda ev, part=rs: self._offer_event_to(part, ev),
+                               gpu_fail_on_chunk=self._fake_gpu_fault())
         self._queue_event("recording_started",
                           f"{self.width}x{self.height} Mono8 @ {self.fps:g} fps, {cfg.codec} "
                           f"({self.encoder_binding['label']}), duration "
@@ -518,13 +543,15 @@ class Recording:
         nbuf = int(np.clip(C.PYLON_BUFFER_BYTES // max(1, fb), C.PYLON_BUFFER_MIN, C.PYLON_BUFFER_MAX))
         self.buffers_bytes = nbuf * fb
         handle.start(self.buffers_bytes)
+        self._schedule_rotation(time.time_ns())
         log.info(f"RECORDING STARTED {info.serial}: {root} | {self.width}x{self.height} @ {self.fps:g} fps | "
                  f"RAM pool {n} frames ({mib(total):,.0f} MiB, {self.ram_pool['lock']}) | "
                  f"{self.encoder_binding['label']}")
 
-    def _session_json(self, camera_info: dict, settings: dict, pool_frames: int) -> dict:
+    def _session_json(self, camera_info: dict, settings: dict, pool_frames: int,
+                      rs: RecordingSession | None = None) -> dict:
         cfg, fb = self.cfg, self.width * self.height
-        rs = self.rs
+        rs = rs or self.rs
         return {
             "app_version": __version__,
             "application": f"camrec {__version__}",
@@ -535,6 +562,7 @@ class Recording:
             "descriptor": descriptors.summary_fields(self.descriptor),
             "settings": settings,
             "duration": self._duration_dict(),
+            "rotation": {"index": len(self.parts) - 1, "rotate_every": cfg.rotate_every},
             "clock": {"mode": cfg.clock, "roles": cfg.roles},
             "encoder_binding": {k: self.encoder_binding[k] for k in ("encoder", "preset", "crf", "ffmpeg_version")},
             "ram_pool": {"bytes": self.ram_pool["bytes"], "lock": self.ram_pool["lock"]},
@@ -561,6 +589,116 @@ class Recording:
     def _duration_dict(self) -> dict:
         d = self.cfg.duration
         return {"mode": "free", "seconds": None} if d is None else {"mode": "fixed", "seconds": int(d.total_seconds())}
+
+    def _schedule_rotation(self, now_system_ns: int) -> None:
+        rule = self.cfg.rotate_every
+        if not rule.startswith("at "):
+            return
+        hour, minute = (int(x) for x in rule[3:].split(":"))
+        now = datetime.fromtimestamp(now_system_ns / 1e9).astimezone()
+        target = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if target <= now:
+            target += timedelta(days=1)
+        self._next_rotation_system_ns = int(target.timestamp() * 1e9)
+
+    def _rotation_due(self, system_ns: int, mono_ns: int) -> bool:
+        rule = self.cfg.rotate_every
+        if rule == "off" or self._part_start_mono_ns is None:
+            return False
+        if rule.startswith("at "):
+            return self._next_rotation_system_ns is not None and system_ns >= self._next_rotation_system_ns
+        return mono_ns - self._part_start_mono_ns >= int(float(rule[:-1]) * 3600 * 1e9)
+
+    def _rotate(self, system_ns: int, mono_ns: int, segment: int) -> bool:
+        """Prepare the next writer, then put END behind every old frame before routing the next frame."""
+        old = self.rs
+        new = None
+        try:
+            folder = self.session.ensure_folder()
+            root = unique_dir(folder, f"{sanitize_name(self.cam.subject_id)}_{sanitize_name(self.serial)}"
+                                      f"_{datetime.now().strftime('%Y%m%d_%H%M%S')}")
+            if free_bytes(root, self.env) < C.DISK_RESERVE_BYTES:
+                raise RefusedByPreflight("disk reserve reached while preparing rotation")
+            binding = self.encoder_binding
+            new = RecordingSession(root, self.width, self.height, self.fps, self.cfg.chunk_minutes, 0,
+                                   old.pool, old.camera_info, old.settings, codec=self.cfg.codec,
+                                   preset=binding["preset"], crf=binding["crf"], encoder=binding["encoder"])
+            new.owns_pool = False
+            if segment in self._clock_anchors:
+                new.anchors[segment] = dict(self._clock_anchors[segment])
+            new.staging.mkdir(parents=True, exist_ok=True)
+            marker = acquire_instance_lock(new.staging / C.ACTIVE_MARKER)
+            if marker is None:
+                raise CamrecError(f"{root}: could not take the recording lock")
+            marker.write_text(f"pid={os.getpid()}\nhost_utc={utc_iso_ns(system_ns)}\n")
+            new.active_lock = marker
+            new.summary_extra = lambda summary, part=new: self._summary_fields(summary, part)
+            fh = logging.FileHandler(root / "recording.log", encoding="utf-8")
+            fh.setFormatter(logging.Formatter(LOG_FORMAT, LOG_DATEFMT))
+            log.addHandler(fh)
+            new.log_handler = fh
+            session_data = self._session_json(old.camera_info, old.settings, old.pool.n, rs=new)
+            session_data["rotation"]["index"] = len(self.parts)
+            session_data["rotation"]["previous"] = old.root.name
+            atomic_write_json(root / "session.json", stamp(session_data))
+            (root / "camera_model.resolved.toml").write_text(descriptors.to_toml(self.descriptor),
+                                                              encoding="utf-8")
+            try:
+                self.handle.snapshot_config(root / "camera_config.json")
+            except Exception as exc:  # noqa: BLE001 - metadata failure must not discard a frame
+                log.warning(f"{self.serial}: rotated camera snapshot failed: {exc}")
+            writer = RawChunkWriter(new, self.controller.encoder, self.controller.post_event, self._writer_stop)
+            writer.segment = segment
+            new.writer = writer
+            self.controller.encoder.attach(root, lambda ev, part=new: self._offer_event_to(part, ev),
+                                           gpu_fail_on_chunk=self._fake_gpu_fault())
+            with self.record_lock:
+                if not old.accepting or self.stop_requested.is_set():
+                    self.controller.encoder.detach(root)
+                    new.active_lock.release()
+                    log.removeHandler(fh)
+                    fh.close()
+                    return False
+                writer.start()
+                with self.stats_lock:
+                    end_stats = dict(self.stats.__dict__)
+                old._acq_start = self._part_stats_start
+                old._acq_end = end_stats
+                old._outage_start = self._part_outage_start
+                old._outage_end = self.outage_missing
+                old.stop_reason = "rotation"
+                old.accepting = False
+                old.q.put(EventItem("recording_stopped", "rotation"))
+                old.q.put(_END)
+                self.parts.append(new)
+                self.rs = new
+                self._part_stats_start = end_stats
+                self._part_outage_start = self.outage_missing
+            self._part_start_mono_ns = mono_ns
+            self._schedule_rotation(system_ns)
+            self.session.log_event("recording_rotated", f"{old.root.name} -> {root.name}", serial=self.serial)
+            self._queue_event("recording_started", f"rotated from {old.root.name}")
+            if segment in new.anchors:
+                self._queue_event("clock_anchor", f"continued segment={segment} from {old.root.name}")
+            return True
+        except Exception as exc:  # noqa: BLE001 - the current writer remains the authoritative sink
+            self.error = f"rotation failed: {exc}"
+            log.error(f"{self.serial}: rotation failed; stopping after the current frame: {exc}")
+            if new is not None:
+                if new.writer is None or new.writer.thread is None:
+                    if new.active_lock is not None:
+                        new.active_lock.release()
+                    if new.log_handler is not None:
+                        log.removeHandler(new.log_handler)
+                        new.log_handler.close()
+                    self.controller.encoder.detach(new.root)
+                else:
+                    new.stop_reason = "error"
+                    new.accepting = False
+                    new.q.put(_END)
+                    if new not in self.parts:
+                        self.parts.append(new)
+            return False
 
     def _abort_setup(self) -> None:
         self.state = "failed"
@@ -599,7 +737,9 @@ class Recording:
     def _offer_event(self, ev: EventItem) -> bool:
         """Into the live writer's queue while it accepts items; False once it no longer does (the caller then
         appends to the files after the writer has closed them)."""
-        rs = self.rs
+        return self._offer_event_to(self.rs, ev)
+
+    def _offer_event_to(self, rs: RecordingSession | None, ev: EventItem) -> bool:
         if rs is None:
             return False
         with self.record_lock:
@@ -619,6 +759,11 @@ class Recording:
                 return False
             rs.accepting = False
             self.stop_reason = rs.stop_reason = reason
+            with self.stats_lock:
+                rs._acq_end = dict(self.stats.__dict__)
+            rs._acq_start = self._part_stats_start
+            rs._outage_start = self._part_outage_start
+            rs._outage_end = self.outage_missing
             rs.q.put(EventItem("stop_requested", f"{reason}{': ' + detail if detail else ''}"))
             rs.q.put(EventItem("recording_stopped", reason))
             rs.q.put(_END)
@@ -796,6 +941,18 @@ class Recording:
         self._check_duration(m.camera_ts_ticks, mono_ns)
 
     def _record_frame(self, arr: np.ndarray, m: base.FrameMeta, idx: int, system_ns: int, mono_ns: int) -> None:
+        if self._part_start_mono_ns is None:
+            self._part_start_mono_ns = mono_ns
+        if m.camera_ts_ticks is not None and self.tick_hz and m.segment not in self._clock_anchors:
+            self._clock_anchors[m.segment] = {
+                "segment": m.segment, "anchor_ticks": m.camera_ts_ticks,
+                "anchor_tick_frequency_hz": self.tick_hz, "anchor_system_time_ns": system_ns,
+                "anchor_system_utc": utc_iso_ns(system_ns), "anchor_host_ns": mono_ns,
+                "anchor_frame_id": m.frame_id, "anchor_received_index": idx,
+            }
+        rotation_failed = False
+        if self._rotation_due(system_ns, mono_ns) and not self.stop_requested.is_set():
+            rotation_failed = not self._rotate(system_ns, mono_ns, m.segment)
         rs = self.rs
         if not rs.accepting:
             return
@@ -838,6 +995,8 @@ class Recording:
                 rs.q.put(pkt)
         if not ok:
             rs.pool.release(slot)
+        if rotation_failed:
+            self.request_stop("error", "rotation failed")
 
     def _fake_gpu_binding(self, cfg) -> tuple[str, str, float, str]:
         from camrec.testing import fake_gpu
@@ -1000,38 +1159,48 @@ class Recording:
                     break
 
     def _finisher(self) -> None:
-        rs = self.rs
         enc = self.controller.encoder
+        results = []
         try:
             self.stop_requested.wait()
-            rs.finished.wait()
+            for part in self.parts:
+                part.finished.wait()
+            if self.cfg.rotate_every != "off":
+                self.parts[0].pool.free_memory()
             ram_budget.release(self._ram_key)          # the writer is done with the pool
             self.state = "encoding"
-            while True:
-                summary = read_json(self.root / "recording_summary.json") or {}
-                if (summary.get("joined") or {}).get("verified"):
-                    break
-                if not enc.busy_with(self.root):
-                    time.sleep(0.5)          # a join may be submitted right after the last chunk
-                    if not enc.busy_with(self.root):
+            for part in self.parts:
+                while True:
+                    summary = read_json(part.root / "recording_summary.json") or {}
+                    if (summary.get("joined") or {}).get("verified"):
                         break
-                time.sleep(0.2)
-            summary = finalize_summary(self.root) or {}
-            if not (summary.get("joined") or {}).get("verified"):
-                log.error(f"{self.serial}: {self.root.name} was not joined/verified; the verified chunks and any "
-                          "RAW are kept (run `camrec recover`).")
+                    if not enc.busy_with(part.root):
+                        time.sleep(0.5)
+                        if not enc.busy_with(part.root):
+                            break
+                    time.sleep(0.2)
+                summary = finalize_summary(part.root) or {}
+                if not (summary.get("joined") or {}).get("verified"):
+                    log.error(f"{self.serial}: {part.root.name} was not joined/verified; the verified chunks and any "
+                              "RAW are kept (run `camrec recover`).")
+                results.append(RecordingResult(path=part.root, summary=summary,
+                                               stop_reason=summary.get("stop_reason") or "error"))
         except Exception:  # noqa: BLE001
             self.error = traceback.format_exc()
             log.critical(f"{self.serial}: finishing the recording failed:\n{self.error}")
-            summary = read_json(self.root / "recording_summary.json") or {}
+            for part in self.parts[len(results):]:
+                summary = read_json(part.root / "recording_summary.json") or {}
+                results.append(RecordingResult(path=part.root, summary=summary, stop_reason="error"))
         finally:
-            enc.detach(self.root)
+            ram_budget.release(self._ram_key)
+            for part in self.parts:
+                enc.detach(part.root)
             if self._awake is not None:
                 self._awake.release()
             if self._log_handler is not None:
                 log.removeHandler(self._log_handler)
-        reason = summary.get("stop_reason") or self.stop_reason or "error"
-        self.result = RecordingResult(path=self.root, summary=summary, stop_reason=reason)
+        self.results = results
+        self.result = results[-1] if results else None
         self.state = "finished"
         self.session.recording_finished(self)
         self.done.set()
@@ -1061,13 +1230,19 @@ class Recording:
 
     # ------------------------------------------------------------------ summary
 
-    def _summary_fields(self, summary: dict) -> dict:
+    def _summary_fields(self, summary: dict, part: RecordingSession | None = None) -> dict:
         """The Controller's part of recording_summary.json, merged in by the writer when it finishes."""
         with self.stats_lock:
-            st = AcqStats(**self.stats.__dict__)
+            end_stats = dict(getattr(part, "_acq_end", self.stats.__dict__))
+        start_stats = getattr(part, "_acq_start", {})
+        st = AcqStats(**end_stats)
+        for name in ("camera_drops", "transport_drops", "grab_failures", "missed_triggers"):
+            setattr(st, name, getattr(st, name) - int(start_stats.get(name, 0)))
+        outage = (getattr(part, "_outage_end", self.outage_missing) -
+                  getattr(part, "_outage_start", 0))
         losses = empty_losses()
         losses["camera"] = st.camera_drops
-        losses["transport"] = st.transport_drops + st.grab_failures + self.outage_missing
+        losses["transport"] = st.transport_drops + st.grab_failures + outage
         losses["disk_full"] = int(summary.get("frames_lost_unwritable") or 0)
         losses["missed_trigger"] = st.missed_triggers
         m = self.metadata
@@ -1106,17 +1281,20 @@ class Recording:
             "subject_id": self.cam.subject_id,
             "descriptor": descriptors.summary_fields(self.descriptor),
             "duration": self._duration_dict(),
-            "stop_reason": self.stop_reason or "error",
+            "stop_reason": (part.stop_reason if part is not None else self.stop_reason) or "error",
             "frames": {"recorded": int(summary.get("frames_recorded") or 0), "missing": sum(losses.values()),
-                       "armed_discarded": self.armed_discarded, "lost_by_cause": losses},
+                       "armed_discarded": self.armed_discarded if part is self.parts[0] else 0,
+                       "lost_by_cause": losses},
             "timing": {"nominal_fps": self.fps, "measured_fps": None, "cfr_ok": False},
             "audits": {"ran": ran, "not_run": not_run},
             "joined": {"path": None, "verified": False, "mixed_encoders": False},
             "encoder": {"name": eb["encoder"], "preset": eb["preset"], "crf": eb["crf"],
                         "ffmpeg_version": eb["ffmpeg_version"]},
             "ram_pool": {"bytes": self.ram_pool["bytes"], "lock": self.ram_pool["lock"]},
-            "acquisition": {k: v for k, v in st.__dict__.items()},
-            "outage_frames_estimated": self.outage_missing,
+            "acquisition": {k: (v - start_stats.get(k, 0) if isinstance(v, (int, float)) and
+                             not k.startswith("last_") and k != "pool_wait_max_s" else v)
+                            for k, v in end_stats.items()},
+            "outage_frames_estimated": outage,
         }
 
     def snapshot(self) -> dict[str, Any]:

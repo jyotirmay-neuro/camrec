@@ -96,6 +96,7 @@ class RecordingSession:
         # writer merges into recording_summary.json (the Controller's contract fields).
         self.active_lock = None
         self.summary_extra = None
+        self.owns_pool = True
 
     def snapshot(self) -> RecStats:
         with self.stats_lock:
@@ -286,7 +287,8 @@ class RawChunkWriter:
                 s.log_handler.close()
             except Exception:
                 pass
-        s.pool.free_memory()
+        if s.owns_pool:
+            s.pool.free_memory()
         s.finished.set()
         self.post("recording_finished", root=str(s.root))
 

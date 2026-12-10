@@ -131,8 +131,8 @@ test = "S4"
 [provenance]
 "timing.tick_hz" = { src = "datasheet", ref = "https://docs.baslerweb.com/timestamp" }
 "sensor" = { src = "datasheet", ref = "basler_ir_recorder.py v5.4 SENSOR_WIDTH/SENSOR_HEIGHT" }
-"io.lines.0" = { src = "datasheet", ref = "UPGRADE_PLAN §3.1 (Basler a2A2048 I/O spec)" }
-"io.lines.1" = { src = "datasheet", ref = "UPGRADE_PLAN §3.1 (Basler a2A2048 I/O spec)" }
-"io.lines.2" = { src = "datasheet", ref = "UPGRADE_PLAN §3.1 (Basler a2A2048 I/O spec)" }
+"io.lines.0" = { src = "datasheet", ref = "https://docs.baslerweb.com/a2a2048-114umbas" }
+"io.lines.1" = { src = "datasheet", ref = "https://docs.baslerweb.com/a2a2048-114umbas" }
+"io.lines.2" = { src = "datasheet", ref = "https://docs.baslerweb.com/a2a2048-114umbas" }
 "metadata.frame_id_counts_internal_drops" = { src = "bench", ref = "basler_ir_recorder.py v5.4 continuity check" }
 "binning.coerce" = { src = "bench", ref = "basler_ir_recorder.py v5.4 L139" }

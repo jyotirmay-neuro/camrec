@@ -19,15 +19,3 @@ recordings/
 .pytest_cache/
 .ruff_cache/
 .code-graph/
-# Local planning and acceptance records are not published.
-docs/UPGRADE_PLAN.md
-docs/RELEASE_NOTES_PHASE1_DRAFT.md
-docs/audits/
-docs/design/
-docs/superpowers/
-docs/testing/
-docs/internal/
-# Legacy lab packaging and guide retained locally, outside the public camrec tree.
-portable/
-build_portable.ps1
-docs/user_guide_v5.4.md

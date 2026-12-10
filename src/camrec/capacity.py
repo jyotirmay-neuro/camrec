@@ -429,7 +429,10 @@ def measure_machine(output_dir: Path | str, env: Mapping[str, str] | None = None
     probe_dir = out if out.exists() else next((p for p in out.parents if p.exists()), out)
     measured = {}
     ram = available_ram_bytes()
-    measured["ram"] = "os" if ram is not None else "unknown (assumed 4 GiB)"
+    if rig is not None:
+        ram = 4 << 30  # synthetic camera runs are independent of the host's transient free RAM
+    measured["ram"] = "fake rig default" if rig is not None else ("os" if ram is not None else
+                                                             "unknown (assumed 4 GiB)")
     speed = saved_speed_table() or {}
     enc = {}
     for codec in C.CODECS:

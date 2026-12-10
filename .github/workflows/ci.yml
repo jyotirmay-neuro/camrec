@@ -35,7 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0          # unit tests compare against the v5.4 baseline commit
+          fetch-depth: 1
 
       - uses: astral-sh/setup-uv@v6
 

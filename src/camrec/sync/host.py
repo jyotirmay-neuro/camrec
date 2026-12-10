@@ -19,10 +19,14 @@ class DeviceClockReset(FramingError):
     pass
 
 
+class DeviceFault(FramingError):
+    pass
+
+
 class SerialSyncLink:
     """One port, one ordered command stream; accepts a serial-like port for testing."""
 
-    def __init__(self, port: str | Path, *, baudrate: int = 115200, timeout: float = 2.0, serial_port=None):
+    def __init__(self, port: str | Path, *, baudrate: int = 1_000_000, timeout: float = 2.0, serial_port=None):
         self.port = str(port)
         self.timeout = timeout
         self._serial = serial_port
@@ -45,6 +49,14 @@ class SerialSyncLink:
     def close(self) -> None:
         if self._owns_port and self._serial is not None:
             self._serial.close()
+
+    @property
+    def expected_device_seq(self) -> int | None:
+        return self._next_device_seq
+
+    @property
+    def can_reopen(self) -> bool:
+        return self._owns_port
 
     def __enter__(self):
         return self
@@ -76,12 +88,22 @@ class SerialSyncLink:
         wire = bytes(self._partial[:end])
         del self._partial[:end]
         msg = parse(wire)
+        if msg.kind == "FAULT":
+            self._running = False
+            raise DeviceFault(f"SyncLink device stopped with fault code {msg.fields[0] if msg.fields else '?'}")
         if self._running and msg.kind == "HELLO":
             self._running = False
             raise DeviceClockReset("SyncLink device reset during RUN")
         if self._next_device_seq is not None and msg.seq != self._next_device_seq:
             raise SequenceGap(self._next_device_seq, msg.seq)
         self._next_device_seq = (msg.seq + 1) % 2**32
+        if msg.kind == "LOST":
+            if len(msg.fields) != 1:
+                raise FramingError("SyncLink LOST needs the first available sequence")
+            first_available = int(msg.fields[0])
+            if not 0 <= first_available < 2**32 or first_available == msg.seq:
+                raise FramingError("SyncLink LOST has an invalid sequence range")
+            self._next_device_seq = first_available
         if msg.kind in {"P", "F", "E", "B"}:
             try:
                 stamp = int(msg.fields[-1])
@@ -98,7 +120,12 @@ class SerialSyncLink:
         self.send("HELLO")
         deadline = time.monotonic() + self.timeout
         while time.monotonic() < deadline:
-            msg = self.read()
+            try:
+                msg = self.read()
+            except SequenceGap:
+                # A reopened port may contain the tail of the old live stream.
+                # The board pauses that stream when it handles HELLO.
+                continue
             if msg.kind == "HELLO":
                 if not msg.fields or msg.fields[0].split(".")[0] != "1":
                     raise FramingError("SyncLink protocol major is incompatible with v1")
@@ -106,7 +133,7 @@ class SerialSyncLink:
         raise TimeoutError("SyncLink HELLO response was not received")
 
     def configure_output(self, pin: int, role: str, rate_mhz: int, width_us: int) -> None:
-        if not 0 < rate_mhz <= 200_000 or not 0 < width_us < 1_000_000:
+        if not 4_000 <= rate_mhz <= 200_000 or not 4 <= width_us <= 65_535 or width_us * rate_mhz >= 1_000_000_000:
             raise ValueError("pulse rate or width is outside the AVR pack limit")
         self.send("CFG", "OUT", pin, f"role={role}", f"rate_mhz={rate_mhz}", f"width_us={width_us}")
 
@@ -127,3 +154,14 @@ class SerialSyncLink:
 
     def replay(self, from_seq: int) -> None:
         self.send("REPLAY", from_seq)
+        self._next_device_seq = from_seq
+        self._last_device_us = None  # replay may precede the last live timestamp
+
+    def resume(self, from_seq: int) -> None:
+        """After a new HELLO, request the retained stream from the last acknowledged line."""
+        if hasattr(self._serial, "reset_input_buffer"):
+            self._serial.reset_input_buffer()
+        self._partial.clear()
+        self.status()
+        self.replay(from_seq)
+        self._running = True

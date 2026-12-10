@@ -135,6 +135,10 @@ def _child(args: argparse.Namespace) -> int:
         patched = route_v54_through_core(v54)
         print(json.dumps({"core_names": patched}), flush=True)
 
+    # The child uses a tiny synthetic camera. Preserve the v5.4 RAM rule while
+    # giving its fake machine stable free RAM, independent of desktop pressure.
+    v54.available_ram_bytes = lambda: 4 << 30
+
     tools = v54.detect_ffmpeg_tools()
     worker = v54.CameraWorker()
     encoder = v54.ChunkEncoder(tools, pause_fn=worker.encoder_should_pause, post_event=worker._post,

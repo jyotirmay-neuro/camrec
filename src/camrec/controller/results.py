@@ -1,4 +1,4 @@
-"""Recording results and the contract form of recording_summary.json (ACCEPTANCE_CONTRACT §4).
+"""Recording results and the public recording_summary.json contract.
 
 The RAW writer writes v5.4's summary keys when a recording ends and merges in the Controller's fields
 (`Recording.summary_fields`). The join then adds v5.4's `joined` block. `finalize_summary(root)` turns that
@@ -18,7 +18,7 @@ from camrec.core.schemas import stamp
 from camrec.core.util import atomic_write_json, read_json
 
 LOSS_CAUSES = ("missed_trigger", "transport", "host", "camera", "shutdown", "disk_full")
-STOP_REASONS = ("duration_reached", "user", "disk_reserve", "shutdown", "camera_lost", "error", "ttl", "schedule")
+STOP_REASONS = ("duration_reached", "user", "disk_reserve", "shutdown", "camera_lost", "error", "ttl", "schedule", "rotation")
 
 
 @dataclass

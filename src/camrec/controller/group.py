@@ -72,6 +72,8 @@ class Group:
                         f"camera {cam.serial}: sync descriptor needs a bench-qualified "
                         "counters.first_value_after_reset")
                 expected_first[cam.serial] = expected
+        if any(cam.config.rotate_every != "off" for cam in self.cameras):
+            raise RefusedByPreflight("rotation of sync-device group members is unavailable")
         started = []
         try:
             hello = self.device.hello()

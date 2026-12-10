@@ -39,6 +39,10 @@ def run(args: Namespace) -> int:
     grouped = {serial for group in profile.groups for serial in group.cameras}
     by_serial = {camera.serial: camera for camera in profile.cameras}
     for i, group in enumerate(profile.groups):
+        if any(by_serial[serial].rotate_every != "off" for serial in group.cameras):
+            print(f"camrec record: group[{i}].cameras: rotation of sync-device members is unavailable",
+                  file=sys.stderr)
+            return EXIT_BAD_PROFILE
         if group.clock != "sync-device":
             print(f"camrec record: group[{i}].clock: external groups need a shared pulse index",
                   file=sys.stderr)
@@ -48,12 +52,6 @@ def run(args: Namespace) -> int:
             print(f"camrec record: group[{i}].duration: set a fixed group duration when member durations differ",
                   file=sys.stderr)
             return EXIT_BAD_PROFILE
-    for i, cam in enumerate(profile.cameras):
-        if cam.rotate_every != "off":
-            print(f"camrec record: camera[{i}].rotate_every = {cam.rotate_every!r} is not yet "
-                  "available; refusing to record without the requested rotation", file=sys.stderr)
-            return EXIT_BAD_PROFILE
-
     headless_logging(args)
     from camrec.controller import Controller  # after validation: nothing heavy for a bad profile
 
@@ -80,7 +78,8 @@ def run(args: Namespace) -> int:
             for i, c in enumerate(profile.cameras):
                 cam = sess.add_camera(c.serial, c.subject_id)
                 try:
-                    cam.configure(duration=c.duration, clock=c.clock, roles=c.roles, **c.settings)
+                    cam.configure(duration=c.duration, clock=c.clock, roles=c.roles,
+                                  rotate_every=c.rotate_every, **c.settings)
                 except ProfileError as exc:
                     raise ProfileError(f"camera[{i}].{exc}") from None
                 cams.append(cam)
@@ -127,7 +126,7 @@ def run(args: Namespace) -> int:
                 return EXIT_UNVERIFIED
             for cam, res in zip(group.cameras, results, strict=True):
                 verified = bool(res and (res.summary.get("joined") or {}).get("verified"))
-                ok = ok and verified
+                ok = ok and verified and res.stop_reason != "error"
                 if args.json:
                     print(json.dumps({"path": str(res.path), "serial": cam.serial, "stop_reason": res.stop_reason,
                                       "verified": verified}), flush=True)
@@ -141,15 +140,15 @@ def run(args: Namespace) -> int:
                 if not rec.done.wait(0.25):
                     continue
                 pending.remove(cam)
-                res = rec.result
-                verified = bool(res and (res.summary.get("joined") or {}).get("verified"))
-                ok = ok and verified
-                if args.json and res is not None:
-                    print(json.dumps({"path": str(res.path), "serial": cam.serial, "stop_reason": res.stop_reason,
-                                      "verified": verified}), flush=True)
-                elif res is not None:
-                    print(f"{cam.serial}: {res.stop_reason}, {'verified' if verified else 'NOT verified'}: "
-                          f"{res.path}", file=sys.stderr)
+                for res in rec.results:
+                    verified = bool((res.summary.get("joined") or {}).get("verified"))
+                    ok = ok and verified and res.stop_reason != "error"
+                    if args.json:
+                        print(json.dumps({"path": str(res.path), "serial": cam.serial,
+                                          "stop_reason": res.stop_reason, "verified": verified}), flush=True)
+                    else:
+                        print(f"{cam.serial}: {res.stop_reason}, {'verified' if verified else 'NOT verified'}: "
+                              f"{res.path}", file=sys.stderr)
         return EXIT_OK if ok else EXIT_UNVERIFIED
     finally:
         ctl.close()

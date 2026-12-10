@@ -2,7 +2,7 @@
 
 import pytest
 
-from camrec.sync.host import DeviceClockReset, SequenceGap, SerialSyncLink
+from camrec.sync.host import DeviceClockReset, DeviceFault, SequenceGap, SerialSyncLink
 from camrec.sync.synclink import encode, parse
 
 
@@ -63,3 +63,24 @@ def test_partial_serial_read_is_retained_across_timeouts():
         link.read()
     port.lines.append(line[5:])
     assert link.read().fields == ("0", "10")
+
+
+def test_unrecoverable_replay_range_is_explicit_and_fault_stops_the_link():
+    port = Port(encode(4, "P", 0, 10), encode(5, "LOST", 9),
+                encode(9, "P", 4, 20), encode(10, "FAULT", 2))
+    link = SerialSyncLink("COM1", serial_port=port)
+    assert link.read().seq == 4
+    assert link.read().kind == "LOST"
+    assert link.read().seq == 9
+    with pytest.raises(DeviceFault, match="fault code 2"):
+        link.read()
+
+
+def test_resume_accepts_replayed_timestamps_older_than_last_live_line():
+    port = Port(encode(10, "P", 9, 900), encode(7, "P", 6, 600))
+    link = SerialSyncLink("COM1", serial_port=port)
+    assert link.read().seq == 10
+    link.resume(7)
+    assert [parse(w).kind for w in port.written] == ["STATUS", "REPLAY"]
+    assert link.expected_device_seq == 7
+    assert link.read().seq == 7

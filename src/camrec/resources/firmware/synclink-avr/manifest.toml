@@ -1,17 +1,29 @@
 name = "synclink-avr"
 protocol_major = 1
 protocol_minor = 0
-boards = ["Arduino Uno", "Arduino Nano", "Arduino Mega"]
+boards = ["Arduino Uno (ATmega328P)", "Arduino Nano (ATmega328P)"]
 fqbn = "arduino:avr:uno"
 
 [caps]
 max_pulse_hz = 200
 tick_hz = 1000000
 counter_bits = 64
-hw_capture_inputs = 1
-isr_inputs = 2
+hw_capture_inputs = 0
+isr_inputs = 6
+feedback_inputs = 4
+ttl_inputs = 2
+signal_pins = "D2-D9"
+fram_cs_pin = "D10"
 edge_res_us = 8
-link_bytes_per_s = 11000
+baudrate = 1000000
+link_bytes_per_s = 100000  # UART payload ceiling; measure the USB bridge on the bench
+
+[storage]
+part = "CY15B116QN-40BKXI"
+bytes = 2097152
+record_bytes = 24
+record_capacity = 87378
+required_records_60s = 84000
 
 # A firmware table with a verified SHA-256 is added only after a real binary is built.
 # Until then `camrec flash` refuses to touch a board.

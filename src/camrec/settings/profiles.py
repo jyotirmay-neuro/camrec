@@ -136,6 +136,10 @@ def parse_profile(data: dict) -> Profile:
             if not isinstance(cam["rotate_every"], str) or not _ROTATE_RE.match(cam["rotate_every"]):
                 raise ProfileError(f"{where}.rotate_every: use 'off', '<hours>h' or 'at HH:MM' "
                                    f"(got {cam['rotate_every']!r})")
+            rule = cam["rotate_every"]
+            if (rule.endswith("h") and float(rule[:-1]) <= 0) or (rule.startswith("at ") and
+                    (int(rule[3:5]) > 23 or int(rule[6:8]) > 59)):
+                raise ProfileError(f"{where}.rotate_every: interval must be positive and time must be HH:MM")
             cc.rotate_every = cam["rotate_every"]
         if "roles" in cam:
             roles = cam["roles"]

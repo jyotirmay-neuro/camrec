@@ -230,7 +230,8 @@ class CameraTile(QFrame):
         state = self.camera.state
         if state == "finished":
             rec = self.camera.recording
-            verified = bool(rec and rec.result and rec.result.summary.get("joined", {}).get("verified"))
+            verified = bool(rec and rec.results and
+                            all(result.summary.get("joined", {}).get("verified") for result in rec.results))
             self.status.setText("Verified" if verified else "Finished; check recording")
             self.stop.setEnabled(False)
             self.preview_button.setEnabled(True)

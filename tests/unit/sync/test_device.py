@@ -7,6 +7,7 @@ import pytest
 
 from camrec.errors import CamrecError
 from camrec.sync.device import SerialGroupDevice, find
+from camrec.sync.host import DeviceClockReset
 from camrec.sync.synclink import Message
 
 
@@ -90,6 +91,21 @@ def test_serial_group_refuses_to_claim_exact_counts_without_device_total(tmp_pat
     assert dev.link.commands.count("STOP") == 1
 
 
+def test_serial_group_drains_events_before_exact_total(tmp_path: Path):
+    class Backlog(Link):
+        def stop(self):
+            self.commands.append("STOP")
+            self.lines.extend([Message(3, "P", ("2", "66666")), Message(4, "TOTAL", ("3",))])
+
+    dev = SerialGroupDevice("COM3", 2, {"CAM": 3}, 100, link=Backlog())
+    dev.attach_log(tmp_path)
+    dev.arm()
+    dev.run(30, 0.001)
+    dev.wait_stopped()
+    assert dev.totals_verified and dev.total_pulses == 3
+    assert "3,P,2,66666" in (tmp_path / "sync_events.csv").read_text()
+
+
 def test_real_group_needs_bench_qualified_first_counter_before_opening_port():
     from camrec.controller.group import Group
     from camrec.errors import RefusedByPreflight
@@ -102,3 +118,49 @@ def test_real_group_needs_bench_qualified_first_counter_before_opening_port():
     with pytest.raises(RefusedByPreflight, match="first_value_after_reset"):
         group.start(duration="00:00:01")
     assert group.device.link is None
+
+
+def test_serial_reconnect_requests_status_and_replays_from_last_ack(monkeypatch):
+    class Old:
+        can_reopen = True
+        expected_device_seq = 42
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    class New:
+        resumed = None
+
+        def hello(self):
+            return Message(50, "HELLO", ("1.0", "1000000", "64", "armed=1", "board"))
+
+        def resume(self, seq):
+            self.resumed = seq
+
+    old, new = Old(), New()
+    monkeypatch.setattr("camrec.sync.device.SerialSyncLink", lambda *_args, **_kwargs: new)
+    dev = SerialGroupDevice("COM3", 2, {"CAM": 3}, 100, link=old)
+    assert dev._reconnect_link() == 42
+    assert old.closed and dev.link is new and new.resumed == 42
+
+
+def test_serial_reconnect_refuses_board_that_reset(monkeypatch):
+    class Old:
+        can_reopen = True
+        expected_device_seq = 42
+
+        def close(self):
+            pass
+
+    class New:
+        def hello(self):
+            return Message(0, "HELLO", ("1.0", "1000000", "64", "armed=0", "board"))
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("camrec.sync.device.SerialSyncLink", lambda *_args, **_kwargs: New())
+    dev = SerialGroupDevice("COM3", 2, {"CAM": 3}, 100, link=Old())
+    with pytest.raises(DeviceClockReset, match="reset or disarmed"):
+        dev._reconnect_link()

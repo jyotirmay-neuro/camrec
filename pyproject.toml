@@ -54,7 +54,12 @@ path = "src/camrec/__init__.py"
 packages = ["src/camrec"]
 
 [tool.hatch.build.targets.sdist]
-exclude = [".venv", "dist", ".github"]
+only-include = [
+    "src", "tests", "firmware", "packaging", "basler_ir_recorder.py",
+    "requirements.txt", "requirements-dev.txt",
+    "docs/DEVELOPMENT.md", "docs/INSTALL_MACOS.md", "docs/LICENSING.md",
+    "docs/HARDWARE_VALIDATION.md",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests/unit"]
