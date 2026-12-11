@@ -18,6 +18,10 @@ def run(args) -> int:
         print("macOS cannot hold shutdown; keep the lid open and inspect the service statuses.")
         print("See docs/INSTALL_MACOS.md. No Mac recording or eight-hour soak has been verified.")
         return 0
+    if args.target == "flir":
+        print("camrec 0.1 cannot record from FLIR cameras: no FLIR/Spinnaker hardware driver is included.",
+              file=sys.stderr)
+        return 2
     if args.target != "linux":
         print(f"camrec doctor {args.target}: no automated setup; run camrec self-check", file=sys.stderr)
         return 2

@@ -24,6 +24,9 @@ capture important data.
 These trials need to be repeated on each recording computer and camera model
 before an unattended run.
 
+The current physical camera driver is for Basler cameras. FLIR hardware
+recording cannot be validated until a FLIR driver is available.
+
 ## Before using SyncLink
 
 The [AVR firmware source](../firmware/synclink-avr/README.md) is provided for

@@ -1,6 +1,6 @@
 # camrec
 
-camrec records behaviour video from Basler machine-vision cameras. It writes
+camrec currently has a Basler camera driver for recording behaviour video. It writes
 frames to temporary RAW files first, checks the encoded video before clearing
 those files, and records frame losses and timing information alongside the
 video. You can use the desktop interface or run a saved recording profile from
@@ -10,6 +10,16 @@ the command line.
 with simulated cameras pass, but recording and synchronisation with physical
 hardware still need [on-device validation](docs/HARDWARE_VALIDATION.md). Check
 your setup before using camrec for an experiment.
+
+## Camera support
+
+| Camera | Version 0.1 status |
+| --- | --- |
+| Basler | Native `pypylon` driver included; physical camera validation is still pending. |
+| Teledyne FLIR | No hardware driver yet. FLIR devices in the test suite are simulated and cannot be used to record from a real FLIR camera. |
+
+FLIR support is planned for a later development phase. Adding a FLIR model to
+the camera-model library does not add the driver needed to open that camera.
 
 ## Install from source
 
