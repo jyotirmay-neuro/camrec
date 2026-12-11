@@ -5,7 +5,7 @@ Verdicts per recording (each pass | fail | not_countable | not_applicable):
 - COMPLETE: the joined video exists and was verified frame by frame, no RAW is left, no frame is missing
   (every loss counted by cause), and every JSON file validates against its shipped schema.
 - TIMING:   the frame times are a constant-rate grid by the camera's clock (timing report `cfr_ok`).
-- SYNCED:   synced groups only (Phase 1 Task 13); not_applicable for independent cameras.
+- SYNCED:   synced groups only; not_applicable for independent cameras.
 
 v5.4 recordings are checked from their own files (summary, timing report). Exit 0 only when every verdict is
 pass or not_applicable.

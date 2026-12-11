@@ -1,37 +1,48 @@
-# SyncLink AVR source
+# SyncLink AVR board
 
-This source targets an Arduino Uno or ATmega328P Nano with an external
-**CY15B116QN-40BKXI 16-Mbit SPI F-RAM**. The F-RAM retains the last 87,378
-event records. At the configured limit of 200 pulses, four feedback inputs,
-and two TTL inputs per second, 60 seconds requires 84,000 records.
+This folder contains source for a SyncLink trigger board based on an Arduino
+Uno or ATmega328P Nano. The board can produce one trigger signal and observe
+up to four camera feedback signals and two other TTL inputs.
 
-The board has one trigger output and up to six edge inputs on D2–D9. D10 is
-the F-RAM chip select; D11–D13 are SPI. A 5 V AVR requires a regulated 3.3 V
-F-RAM supply and level shifting on signals into the chip. Add a 10 kΩ
-pull-down to the trigger output so an AVR reset cannot produce a floating
-trigger. Match the camera's electrical input and output requirements before
-connecting it.
+**The firmware has not been tested on a physical board.** There is no
+prebuilt, verified firmware file, so `camrec flash` will not upload it.
+Complete the [hardware checks](../../docs/HARDWARE_VALIDATION.md) before
+connecting it to an important recording.
 
-The F-RAM device ID is checked before arming. Each event and alternating
-header has a CRC. A failed write, a corrupt replay read, or a full interrupt
-queue stops the trigger output and reports a fault. The board never starts
-pulsing until it receives a valid `ARM` followed by `RUN`.
+## Parts and connections
 
-The UART runs at 1 Mbaud. Serial writes are nonblocking while event records
-are committed to F-RAM. This rate is sized for 200 pulses/s plus four
-feedback and two TTL inputs at the allowed name lengths. An unavailable host
-can still cause a replay gap after the ring wraps; the device reports `LOST`
-with the first retained sequence. Confirm sustained throughput on the actual
-USB bridge before relying on it for synced acquisition. On host serial
-reconnection, `HELLO` reports whether the original armed run survived; the
-host requests `STATUS` and replays from its last acknowledged sequence. A
-reset board is treated as a clock reset and ends the synced run.
+The design requires an external **CY15B116QN-40BKXI 16-Mbit SPI F-RAM**.
+The AVR's internal memory cannot hold the replay history. The F-RAM stores
+87,378 event records. At 200 triggers per second, with one event per trigger
+on each of six inputs, 60 seconds uses at most 84,000 records.
 
-The source compiles for `arduino:avr:uno` with the Arduino AVR core. It has
-**not** been tested on a physical board or camera. The manifest deliberately
-lacks a verified binary hash, so `camrec flash` refuses to upload it. Board
-timing, edge capture, 60-second serial replay, power interruption, and the
-electrical wiring still need bench validation.
+| Pins | Use |
+| --- | --- |
+| D2–D9 | One trigger output and up to six feedback or TTL inputs |
+| D10 | F-RAM chip select |
+| D11–D13 | Hardware SPI for the F-RAM |
 
-Source licence: [BSD-3-Clause](../../LICENSE). A distributed binary also
-needs the applicable Arduino core and toolchain notices.
+Supply the F-RAM at **3.3 V** and level-shift the 5 V AVR's SPI signals to
+the chip. Add a pull-down resistor to the trigger output so it stays low
+while the AVR resets. Check the camera's electrical ratings and use suitable
+isolation or buffering before wiring the trigger and feedback lines.
+
+## How it communicates
+
+The host and board use a 1 Mbaud serial link. The board does not emit
+triggers until it has received `ARM` and `RUN`. It writes events to F-RAM
+while recording, including during a temporary host serial outage. On
+reconnection, camrec requests the events from its last received sequence.
+If the outage outlasts the retained history, the board reports a `LOST`
+range. A board reset ends the synced run.
+
+A serial group profile supplies the board port and pin assignments, for
+example `serial://COM3?trigger_pin=2&feedback_CAM123=3` on Windows.
+The camera must also have its trigger and exposure-output lines configured
+and qualified for sync.
+
+The source can be opened and compiled with the Arduino AVR toolchain. Check
+the device ID, pulse timing, input capture, serial throughput, replay, and
+reset behaviour on the actual board before using a compiled image. The board
+source is covered by the [camrec licence](../../LICENSE); a distributed
+firmware binary also needs the notices required by its Arduino toolchain.

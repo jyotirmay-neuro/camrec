@@ -81,7 +81,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = subs.add_parser("self-check", help="check this PC, cameras, ffmpeg and OS services")
     p.add_argument("--json", action="store_true")
-    p.add_argument("--cameras", type=int, help="also plan capacity for N cameras")
+    p.add_argument("--cameras", type=int, help="include a note about capacity for N cameras")
 
     p = subs.add_parser("record", help="record headless from a profile")
     p.add_argument("--profile", required=True)

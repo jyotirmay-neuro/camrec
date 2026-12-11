@@ -1,16 +1,15 @@
-# Licensing and distribution
+# Licence and third-party software
 
-camrec's own source code is licensed under the [BSD 3-Clause licence](../LICENSE).
-Dependencies and camera SDKs have separate terms. A source installation downloads its Python
-dependencies from their respective publishers; this repository does not bundle the Basler pylon
-runtime or an FFmpeg executable.
+camrec's source code is available under the
+[BSD 3-Clause licence](../LICENSE).
 
-The Windows portable and Setup.exe scripts produce **evaluation builds**. They are not approved
-for public redistribution. The build removes bundled pypylon and FFmpeg executables, generates a
-third-party licence inventory, and can run a fail-closed public distribution evidence check.
-That check still requires complete CPython and native-library notices, Qt source or an applicable
-offer, and review of the exact bundled versions before publishing a binary.
+Installing camrec from source also installs Python packages with their own
+licences. Basler's `pypylon` package and FFmpeg are separate components;
+check their publishers' terms if you plan to copy or redistribute them.
 
-The optional `pypylon` package is installed separately by the user for Basler cameras. A local
-FFmpeg executable is required for recording. See the publishers' licence terms for those
-components before redistributing them.
+There is currently no public camrec installer or portable binary release.
+The Windows build scripts in this repository are for making local evaluation
+copies. Those scripts leave the camera SDK and FFmpeg executable for the
+recording computer to supply. Anyone distributing a compiled bundle must
+check the notices and distribution terms for the exact Python, Qt, FFmpeg,
+camera SDK, and other native components included in that bundle.

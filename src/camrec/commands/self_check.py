@@ -1,11 +1,6 @@
-"""`camrec self-check [--json] [--cameras N]`: is this PC ready to record?
+"""Check Python, FFmpeg, visible cameras, memory, disk and platform services.
 
-Basic checks (Phase 1 Task 6): Python, ffmpeg (found, version, can encode and decode one FFV1 frame), the
-cameras the drivers see, RAM, and free space in the output folder. Per-service OS status (keep-awake,
-shutdown hold, priority, RAM locking, ...) arrives with the platform services in Task 14, the capacity plan
-for N cameras with the planner in Task 11.
-
-Exit 0 when no check is `fail`, 1 otherwise.
+The disk check uses the current working directory. Exit 0 when no check fails.
 """
 
 from __future__ import annotations
@@ -96,7 +91,8 @@ def collect(cameras: int | None = None) -> dict:
     except OSError as exc:
         checks.append(_check("disk", "warn", str(exc)))
     if cameras:
-        checks.append(_check("capacity", "warn", f"capacity plan for {cameras} camera(s) arrives in Task 11"))
+        checks.append(_check("capacity", "warn", f"capacity for {cameras} camera(s) depends on their settings; "
+                             "make a trial recording at the intended resolution and frame rate"))
     for name, status in platform_services().items():
         services[name] = asdict(status)
         checks.append(_check(name, "ok" if status.state == "ok" else "warn", status.reason or "available"))

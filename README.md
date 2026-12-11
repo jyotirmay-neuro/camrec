@@ -1,35 +1,101 @@
 # camrec
 
-A behaviour-video recorder for machine-vision cameras that **never loses a frame silently**: every frame
-is written RAW first, every frame is verified after encoding before its RAW is deleted, every loss is
-counted with its cause, and timing comes from the camera's own clock.
+camrec records behaviour video from Basler machine-vision cameras. It writes
+frames to temporary RAW files first, checks the encoded video before clearing
+those files, and records frame losses and timing information alongside the
+video. You can use the desktop interface or run a saved recording profile from
+the command line.
 
-> **Status:** Version 0.1 is under development. Hardware-free tests pass; physical camera and
-> sync-device qualification is pending. Do not rely on it for an unattended experiment yet.
+**Current status:** camrec 0.1 is available for supervised evaluation. Tests
+with simulated cameras pass, but recording and synchronisation with physical
+hardware still need [on-device validation](docs/HARDWARE_VALIDATION.md). Check
+your setup before using camrec for an experiment.
 
-## What it supports
+## Install from source
 
-- Independent Basler camera recordings, subject IDs, fixed or free duration, RAW-first writing,
-  frame-preserving file rotation, per-chunk verification, recovery, and completeness checks.
-- A camera-model library with probe and qualification tools. Models without required evidence retain
-  limited capabilities.
-- A Qt (PySide6) interface and headless TOML profiles. Simulated synced groups are testable without
-  hardware; physical SyncLink use is not yet qualified.
-- Windows and Linux source installs; a [best-effort macOS source install](docs/INSTALL_MACOS.md).
-- A Windows portable bundle and side-by-side Setup.exe build for lab evaluation. Public binary
-  distribution is held pending third-party notice and source review.
+You need Git and Python 3.12. Connect your Basler camera and install the
+packages for your operating system from a terminal in the cloned repository.
 
-## Installation and development
+**Windows (PowerShell)**
 
-- **Dev environment:** one dedicated `.venv` (Python 3.12, uv) — see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
-- **macOS source install:** [docs/INSTALL_MACOS.md](docs/INSTALL_MACOS.md) (best-effort; no Mac validation yet).
-- **Tests:** `.venv/Scripts/python.exe -m pytest tests/unit` on Windows, or
-  `.venv/bin/python -m pytest tests/unit` on Linux and macOS. Hardware acceptance is still due.
-- **Physical tests due:** [docs/HARDWARE_VALIDATION.md](docs/HARDWARE_VALIDATION.md).
+```powershell
+git clone https://github.com/jyotirmay-neuro/camrec.git
+cd camrec
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install ".[basler,gui]"
+.\.venv\Scripts\camrec.exe self-check
+.\.venv\Scripts\camrec-gui.exe
+```
 
-The project name is **camrec**.
+**Linux**
 
-## Licence
+```bash
+git clone https://github.com/jyotirmay-neuro/camrec.git
+cd camrec
+python3.12 -m venv .venv
+.venv/bin/python -m pip install '.[basler,gui,linux]'
+.venv/bin/camrec self-check
+.venv/bin/camrec-gui
+```
 
-BSD-3-Clause — see [LICENSE](LICENSE) and [docs/LICENSING.md](docs/LICENSING.md) for dependency
-obligations (bundled builds have extra duties for ffmpeg, Qt and the Basler pylon runtime).
+For Apple Silicon Macs, use the separate [macOS installation guide](docs/INSTALL_MACOS.md).
+The macOS route has not yet been tested on a Mac. If `self-check` cannot see
+your camera or cannot verify FFmpeg, resolve that before recording. On Linux,
+`.venv/bin/camrec doctor linux` shows camera permission setup steps.
+
+## Make a recording
+
+In the desktop app, enter a **Subject ID** for each camera, choose **Free run**
+or **Fixed duration**, and press **Record**. The app shows the session folder
+and reports when the finished video has been verified. Keep the app open while
+it finishes encoding and checking the recording.
+
+To record from the command line, create a file named `profile.toml` with your
+camera's serial number:
+
+```toml
+schema_version = 1
+
+[session]
+vendor = "basler"
+codec = "FFV1"
+
+[[camera]]
+serial = "YOUR_CAMERA_SERIAL"
+subject_id = "subject-01"
+duration = "00:05:00"
+```
+
+Then run the appropriate executable for your operating system:
+
+```text
+camrec record --profile profile.toml --output recordings
+```
+
+Use `.venv\Scripts\camrec.exe` on Windows or `.venv/bin/camrec` on Linux
+and macOS in place of `camrec`. The output folder contains the video,
+metadata, events, and a `recording_summary.json` for each recording. A
+rotating recording produces several folders under the same session.
+
+## Check or recover a recording
+
+```text
+camrec check recordings
+camrec timing-report recordings
+camrec recover recordings
+```
+
+`check` reports whether the joined video and timing pass their checks. Use
+`recover` after an interrupted recording to finish encoding any retained RAW
+files; it skips recordings that are still active. Keep the original recording
+folder until you have checked the result.
+
+## More information
+
+- [Hardware checks and current limits](docs/HARDWARE_VALIDATION.md)
+- [macOS source installation](docs/INSTALL_MACOS.md)
+- [SyncLink AVR board and wiring](firmware/synclink-avr/README.md)
+- [Contributing and running tests](docs/DEVELOPMENT.md)
+- [Licence and third-party components](docs/LICENSING.md)
+
+camrec's source is licensed under the [BSD 3-Clause licence](LICENSE).

@@ -4,7 +4,7 @@
 - show ID|FILE              the resolved descriptor as TOML
 - validate FILE...          exit 0 when no file has an error (warnings are printed)
 - probe SERIAL              what the connected camera reports, and its conflicts with the matched descriptor
-- qualify SERIAL            run the record battery R1-R8 (--scope sync: Task 13); stores the level when the
+- qualify SERIAL            run camera qualification checks; stores the level when the
                             descriptor is in the user library
 - export ID OUT.toml        write the resolved descriptor to a file
 - import FILE               copy a descriptor file into the user library (validated first)

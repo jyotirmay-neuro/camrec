@@ -1,11 +1,22 @@
-camrec 0.1 portable bundle
+camrec 0.1 - Windows evaluation copy
 
-Double-click START camrec.bat to open the recorder.
-Double-click CHECK this PC.bat to check ffmpeg, cameras, RAM, disk and OS services.
-Before recording on a new PC, install pypylon from PyPI into runtime\Lib\site-packages
-using uv pip install --python runtime\python.exe pypylon. Install an ffmpeg executable
-separately and put it on PATH, or set IMAGEIO_FFMPEG_EXE to its full path.
-Run CHECK this PC.bat again; ffmpeg must pass its bit-exact round trip and the
-camera must appear before recording.
-Keep the whole folder together. Settings and recordings are stored outside the app folder.
-The existing Basler IR Recorder v5.4 installation is separate and remains available.
+1. Keep this folder together. START camrec.bat opens the recorder.
+2. Before your first recording, run CHECK this PC.bat. It checks FFmpeg,
+   connected cameras, available memory, disk space, and system services.
+3. A Basler camera needs pypylon installed in this copy of camrec. If uv is
+   available, open PowerShell in this folder and run:
+
+   uv pip install --python runtime\python.exe --target runtime\Lib\site-packages pypylon
+
+   The recording PC must also have an FFmpeg executable. Put it on PATH or
+   set IMAGEIO_FFMPEG_EXE to its full path.
+4. Run CHECK this PC.bat again. Confirm that FFmpeg passes its video test
+   and that the intended camera appears.
+5. Open START camrec.bat, enter a subject ID, and make a short trial
+   recording. Wait for the app to finish verifying the video before closing
+   it. Check the saved session folder before using the setup for important
+   data.
+
+This copy is for supervised evaluation. Real camera and sync hardware
+still need validation. For source installation and recording instructions,
+see https://github.com/jyotirmay-neuro/camrec

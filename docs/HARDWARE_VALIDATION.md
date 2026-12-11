@@ -1,19 +1,53 @@
-# Hardware validation due
+# Using camrec with real hardware
 
-Version 0.1 has passed hardware-free tests. These checks require a real
-camera, SyncLink board, and measured results before a hardware release:
+camrec 0.1 has passed tests with simulated cameras and sync devices. The checks
+below have **not** been completed with a physical camera and board. Until they
+are, use camrec only for supervised trial recordings and keep another way to
+capture important data.
 
-- Camera: pixel format and ROI read-back, FrameID/BlockID gaps, timestamp
-  frequency, CRC availability, counter reset and first frame, trigger lines,
-  exposure feedback, reconnect, and long capture under disk pressure.
-- SyncLink: 3.3 V F-RAM wiring and level shifting, trigger output reset
-  behavior, 200 Hz timing and width, six simultaneous edge inputs, 60-second
-  replay during host silence, exact `TOTAL` after `STOP`, serial backlog,
-  power interruption, and corrupt or absent F-RAM refusal.
-- Installer: Windows portable and Setup.exe installation on a clean machine;
-  macOS source installation on a Mac; Linux rules and camera access on a clean
-  host.
+## Before recording with a camera
 
-Until these measurements are recorded, physical sync and unattended use are
-unqualified. `camrec flash` intentionally requires a verified firmware binary
-that is not yet supplied.
+1. Run `camrec self-check` on the recording computer. Confirm that FFmpeg
+   passes its round trip and the intended camera appears. Check free space
+   separately on the volume where recordings will be saved.
+2. Make a short recording at the planned resolution, frame rate, exposure,
+   codec, and number of cameras. Inspect the video and run `camrec check` on
+   its session folder.
+3. Compare the recorded frame IDs, timestamps, camera counters, and reported
+   losses with the camera's own diagnostics. Check that the camera accepted
+   the requested pixel format, region of interest, and frame rate.
+4. Repeat with the camera disconnected and reconnected, a nearly full output
+   disk, and a recording long enough to test encoding, rotation, and recovery.
+   Confirm that interrupted recordings retain their RAW files and that
+   `camrec recover` can finish them.
+
+These trials need to be repeated on each recording computer and camera model
+before an unattended run.
+
+## Before using SyncLink
+
+The [AVR firmware source](../firmware/synclink-avr/README.md) is provided for
+board builders. No tested firmware binary is supplied, so `camrec flash`
+currently refuses to upload it.
+
+- Check the camera's trigger and exposure-output voltage limits against the
+  actual wiring. The external F-RAM needs a 3.3 V supply and level shifting
+  when used with a 5 V AVR.
+- Measure trigger timing and pulse width through the intended 4–200 Hz range.
+  Verify feedback and TTL capture with all planned inputs active.
+- Disconnect the host serial link, reconnect it, and confirm replay of the
+  retained events. Test more than 60 seconds of continuous input, a power
+  interruption, and corrupt or absent F-RAM.
+- Confirm that a stopped run reports the exact pulse total and that every
+  camera's frame count agrees with its trigger and feedback counts.
+
+Do not treat a simulated sync-group test as evidence that a physical board,
+camera, or cable is qualified.
+
+## Installation checks
+
+Try the complete installation and a recording on the computer that will be
+used. Windows portable and installer builds, Linux camera permissions, and
+the [macOS source installation](INSTALL_MACOS.md) still need clean-machine
+testing. On a Mac, also confirm that the computer stays awake for the entire
+run.
