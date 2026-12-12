@@ -130,9 +130,10 @@ class CameraTile(QFrame):
                 gain_db=float(s.get("gain_db", schema.get("gain_db").default)),
                 fps=float(s["fps"]) if s.get("fps") is not None else None,
                 binning=(b, b), binning_mode=s.get("binning_mode", schema.get("binning_mode").default),
-                roi=tuple(s["roi"]) if s.get("roi") else None))
-            if applied.values.get("pixel_format") != "Mono8":
-                raise RuntimeError("preview requires Mono8")
+                roi=tuple(s["roi"]) if s.get("roi") else None,
+                pixel_format=s.get("pixel_format", "Mono8")))
+            if applied.values.get("pixel_format") != s.get("pixel_format", "Mono8"):
+                raise RuntimeError("preview pixel format was not accepted")
             handle.configure_io(base.IoConfig(clock="free-run"))
             handle.start(16 << 20)
             self._preview_handle = handle
@@ -240,8 +241,15 @@ class CameraTile(QFrame):
             self.status.setText(state.capitalize())
 
     def _show_preview(self, frame):
-        h, w = frame.shape
-        image = QImage(frame.data, w, h, frame.strides[0], QImage.Format.Format_Grayscale8).copy()
+        if frame.dtype == np.uint16:
+            bits = int(self.camera.recording.pixel.significant_bits) if self.camera and self.camera.recording else 16
+            frame = np.ascontiguousarray((frame >> max(0, bits - 8)).astype(np.uint8))
+        h, w = frame.shape[:2]
+        if frame.ndim == 3 and frame.shape[2] == 3:
+            fmt = QImage.Format.Format_BGR888 if self.pending_settings.get("pixel_format") == "BGR8" else QImage.Format.Format_RGB888
+        else:
+            fmt = QImage.Format.Format_Grayscale8
+        image = QImage(frame.data, w, h, frame.strides[0], fmt).copy()
         self.preview.setPixmap(QPixmap.fromImage(image).scaled(
             self.preview.size(), Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.FastTransformation))

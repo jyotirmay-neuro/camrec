@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from camrec.core.pixels import pack
 from camrec.drivers import base
 from camrec.drivers.genicam import GenTLDriver, allowed_producer
 
@@ -239,6 +240,41 @@ def test_rejected_payload_is_queued_and_reopen_changes_segment():
     frame = handle.retrieve(0.1)
     assert frame.meta.segment == 1
     frame.release()
+    handle.close()
+
+
+@pytest.mark.parametrize("fmt", ["Mono10", "Mono12", "Mono16", "Mono10p", "Mono12p",
+                                  "Mono12Packed", "BayerRG8", "RGB8"])
+def test_gentl_payload_formats_are_normalized_and_returned(fmt):
+    class FormatHarvester(Harvester):
+        def create(self, device):
+            ia = super().create(device)
+            ia.remote_device.node_map.PixelFormat.symbolics = ("Mono8", fmt)
+            return ia
+
+    driver = GenTLDriver(harvester_factory=FormatHarvester)
+    handle = driver.open("F1")
+    assert fmt in handle.caps.pixel_formats
+    assert handle.apply(base.ImageSettings(pixel_format=fmt)).values["pixel_format"] == fmt
+    handle.start(2000)
+    raw = Buffer(fmt=fmt)
+    values = (np.arange(48, dtype=np.uint16).reshape(6, 8) * 7)
+    if fmt == "RGB8":
+        expected = np.stack((values, values + 1, values + 2), axis=-1).astype(np.uint8)
+    elif fmt.startswith("Bayer"):
+        expected = values.astype(np.uint8)
+    else:
+        expected = values
+    raw.payload.components[0].data = (np.frombuffer(pack(expected, fmt), dtype=np.uint8)
+                                      if fmt.endswith(("p", "Packed")) else expected.reshape(-1))
+    handle.ia.to_fetch.append(raw)
+    frame = handle.retrieve(0.1)
+    assert isinstance(frame, base.Frame)
+    assert frame.meta.pixel_format == fmt and frame.pixels.shape == expected.shape
+    np.testing.assert_array_equal(frame.pixels, expected)
+    assert raw.queued == 0
+    frame.release()
+    assert raw.queued == 1
     handle.close()
 
 

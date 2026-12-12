@@ -14,6 +14,10 @@ import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
+import numpy as np
+
+from camrec.core.pixels import pack, unpack
+from camrec.core.pixels import spec as pixel_spec
 from camrec.drivers import base
 from camrec.testing.device import FakeDevice, GenericException, RuntimeException, TimeoutException
 from camrec.testing.rig import ControlChannel, FakeRig
@@ -23,7 +27,6 @@ _SELECTOR = {base.MetaField.TIMESTAMP: "Timestamp", base.MetaField.FRAME_ID: "Fr
              base.MetaField.EXPOSURE: "ExposureTime", base.MetaField.GAIN: "Gain",
              base.MetaField.CRC: "PayloadCRC16", base.MetaField.LINE_STATUS: "LineStatusAll",
              base.MetaField.COUNTER: "CounterValue"}
-_BITS = {"Mono8": 8, "Mono10": 10, "Mono12": 12, "Mono12p": 12, "Mono12Packed": 12, "Mono16": 16}
 
 _devices: dict[tuple[str, str], FakeDevice] = {}
 _devices_lock = threading.Lock()
@@ -219,14 +222,22 @@ class FakeHandle:
             raise base.DeviceLost(str(exc)) from exc
         c = raw.chunks
         fmt = str(self._node("PixelFormat").Value)
+        layout = pixel_spec(fmt)
+        pixels = raw.array
+        if layout.dtype == np.dtype("<u2"):
+            pixels = np.left_shift(pixels.astype(np.uint16), layout.significant_bits - 8)
+            if layout.packed:
+                pixels = unpack(pack(pixels, fmt), fmt, pixels.shape[1], pixels.shape[0])
+        elif layout.channels == 3:
+            pixels = np.stack((pixels, np.roll(pixels, 1, axis=1), 255 - pixels), axis=-1)
         meta = base.FrameMeta(
             frame_id=c.get("ChunkFrameID"), block_id=raw.block_id, camera_ts_ticks=raw.timestamp,
             tick_hz=self.caps.tick_hz, exposure_us=c.get("ChunkExposureTime"), gain_db=c.get("ChunkGain"),
             line_status=c.get("ChunkLineStatusAll"), trigger_counter=c.get("ChunkCounterValue"),
             crc_ok=True if "ChunkPayloadCRC16" in c else None,
             width=raw.array.shape[1], height=raw.array.shape[0], offset_x=raw.offset_x, offset_y=raw.offset_y,
-            pixel_format=fmt, significant_bits=_BITS.get(fmt, 8), segment=self._segment, tick_reset=raw.reset)
-        return base.Frame(raw.array, meta)
+            pixel_format=fmt, significant_bits=layout.significant_bits, segment=self._segment, tick_reset=raw.reset)
+        return base.Frame(pixels, meta)
 
     def stats(self) -> base.TransportStats:
         d = self.device

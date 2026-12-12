@@ -4,13 +4,17 @@ buffer hand-back, the refusal when fixed settings do not stick, and driver selec
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from camrec.controller import Controller
+from camrec.core.pixels import pack
 from camrec.drivers import FAKE_ROUTE_VAR, base, get_driver
-from camrec.drivers.basler import BaslerDriver
+from camrec.drivers.basler import BaslerDriver, BaslerHandle
 from camrec.drivers.fake import FakeDriver
 from camrec.errors import CamrecError
 from camrec.testing import FakeCameraSpec, FakeRig, fakepylon
@@ -19,6 +23,35 @@ from camrec.testing.legacy import golden
 from camrec.testing.specs import FaultPlan
 
 GOLDEN = Path(__file__).resolve().parents[1] / "golden" / "v54_ffv1_32x24_30f.json"
+
+
+@pytest.mark.parametrize("fmt", ["Mono12p", "Mono12Packed", "Mono10p"])
+def test_pylon_packed_payload_decodes_and_releases_result(fmt):
+    values = np.arange(8, dtype=np.uint16).reshape(2, 4) * 13
+    wire = np.frombuffer(pack(values, fmt), dtype=np.uint8)
+    released = []
+
+    @contextmanager
+    def zero_copy(*, raw):
+        assert raw is True
+        yield wire
+
+    result = SimpleNamespace(Width=4, Height=2, TimeStamp=1, BlockID=1,
+                             GetArrayZeroCopy=zero_copy, Release=lambda: released.append(True))
+    handle = object.__new__(BaslerHandle)
+    handle.n = SimpleNamespace(value=lambda name, default=None: fmt if name == "PixelFormat" else default)
+    handle.info = SimpleNamespace(serial="test")
+    handle.caps = SimpleNamespace(tick_hz=1e9)
+    handle._metadata = set()
+    handle._segment = 0
+    handle._delivered = 0
+    handle._last_ts = None
+    frame = handle._frame(result)
+    np.testing.assert_array_equal(frame.pixels, values)
+    assert frame.meta.pixel_format == fmt
+    assert released == [True]
+    frame.release()
+    assert released == [True]
 
 
 def _rig(tmp_path, cameras=None, **kw) -> FakeRig:

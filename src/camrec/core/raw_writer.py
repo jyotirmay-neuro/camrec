@@ -35,6 +35,7 @@ from camrec.core.config import (
 from camrec.core.frames import _END, EventItem, FramePacket, RecStats, SegmentBreak
 from camrec.core.jobs import ChunkJob
 from camrec.core.log import RL, log
+from camrec.core.pixels import spec as pixel_spec
 from camrec.core.pool import AppendFile, FramePool
 from camrec.core.schemas import stamp
 from camrec.core.util import atomic_write_json, csv_line, gb, host_ns, is_disk_full_error, mib, utc_iso_ns
@@ -58,8 +59,10 @@ class RecordingSession:
         self.staging = self.root / STAGING_DIRNAME
         self.width = width
         self.height = height
-        self.shape = (height, width)
-        self.frame_bytes = width * height
+        self.shape = pool.shape
+        self.frame_bytes = pool.frame_bytes
+        self.pixel_format = str(settings.get("pixel_format") or "Mono8")
+        self.pixel_spec = pixel_spec(self.pixel_format)
         self.fps = fps
         self.chunk_minutes = chunk_minutes
         self.frames_per_chunk = max(1, int(round(chunk_minutes * 60 * fps)))
@@ -448,8 +451,10 @@ class RawChunkWriter:
                 "status": "recording",
                 "width": s.width,
                 "height": s.height,
-                "pixel_format": "Mono8",
-                "ffmpeg_pix_fmt": "gray",
+                "pixel_format": s.pixel_format,
+                "ffmpeg_pix_fmt": s.pixel_spec.ffmpeg_pix_fmt,
+                "significant_bits": s.pixel_spec.significant_bits,
+                "cfa_pattern": s.pixel_spec.cfa_pattern,
                 "frame_bytes": s.frame_bytes,
                 "fps": s.fps,
                 "frames_per_chunk_target": s.frames_per_chunk,
@@ -582,7 +587,7 @@ class RawChunkWriter:
                 raw_path=c.raw_path, staging_dir=s.staging, final_dir=s.root,
                 stem=c.stem, width=s.width, height=s.height, fps=s.fps,
                 frame_count=c.frames, codec=s.codec, preset=s.preset, crf=s.crf,
-                encoder=s.encoder,
+                encoder=s.encoder, pixel_format=s.pixel_format,
             ))
         else:
             log.warning(f"{c.stem}: no encoder available; RAW kept for RECOVER.")

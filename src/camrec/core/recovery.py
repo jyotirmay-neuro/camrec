@@ -35,6 +35,7 @@ def job_from_staged_raw(raw_path: Path) -> ChunkJob:
     final = staging.parent if staging.name == STAGING_DIRNAME else staging
 
     w = h = fps = None
+    pixel_format = "Mono8"
     codec = preset = crf = encoder = None
     info = read_json(staging / f"{stem}_info.json") or read_json(final / f"{stem}_info.json")
     if info:
@@ -42,6 +43,7 @@ def job_from_staged_raw(raw_path: Path) -> ChunkJob:
         w = ch.get("width") or info.get("Width")          # v5 / v4 layouts
         h = ch.get("height") or info.get("Height")
         fps = ch.get("fps") or info.get("AcquisitionFrameRate")
+        pixel_format = ch.get("pixel_format") or "Mono8"
         codec, preset, crf, encoder = ch.get("codec"), ch.get("preset"), ch.get("crf"), ch.get("encoder")
     sess = read_json(final / "session.json") or {}
     if codec is None:
@@ -72,7 +74,7 @@ def job_from_staged_raw(raw_path: Path) -> ChunkJob:
     return ChunkJob(
         raw_path=raw_path, staging_dir=staging, final_dir=final, stem=stem,
         width=int(w), height=int(h), fps=float(fps), frame_count=None, recovery=True,
-        codec=codec, preset=preset, crf=crf, encoder=encoder,
+        codec=codec, preset=preset, crf=crf, encoder=encoder, pixel_format=pixel_format,
     )
 
 

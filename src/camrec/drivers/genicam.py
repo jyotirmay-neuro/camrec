@@ -16,6 +16,8 @@ from typing import Any
 import numpy as np
 
 from camrec.core.log import log
+from camrec.core.pixels import FORMATS, unpack
+from camrec.core.pixels import spec as pixel_spec
 from camrec.drivers import base
 
 _CHUNKS = {
@@ -176,7 +178,7 @@ class GenTLHandle:
             tick = 1e9 / float(increment_ns) if increment_ns else None
         return base.Capabilities(
             width_max=int(width), height_max=int(height),
-            pixel_formats=tuple(fmt for fmt in n.entries("PixelFormat") if fmt == "Mono8"),
+            pixel_formats=tuple(fmt for fmt in n.entries("PixelFormat") if fmt in FORMATS),
             binning_factors=tuple(range(int(b[0]), int(b[1]) + 1)) if b else (1,),
             roi_increments=tuple(n.inc(x) for x in ("Width", "Height", "OffsetX", "OffsetY")),
             fps_max=fr[1] if fr else None,
@@ -201,8 +203,8 @@ class GenTLHandle:
     def apply(self, settings: base.ImageSettings) -> base.Applied:
         n = self.n
         warnings: list[str] = []
-        if settings.pixel_format != "Mono8" or not n.set("PixelFormat", "Mono8"):
-            raise base.DriverError(f"{self.info.serial}: Mono8 pixel format could not be selected")
+        if settings.pixel_format not in self.caps.pixel_formats or not n.set("PixelFormat", settings.pixel_format):
+            raise base.DriverError(f"{self.info.serial}: {settings.pixel_format} pixel format could not be selected")
         n.set("AcquisitionMode", "Continuous")
         n.set("TriggerSelector", "FrameStart")
         n.set("TriggerMode", "Off")
@@ -350,11 +352,20 @@ class GenTLHandle:
             width, height = int(component.width), int(component.height)
             fmt = self.n.value("PixelFormat")
             data = component.data
-            if fmt != "Mono8" or component.data_format != "Mono8" or data is None or data.dtype != np.uint8:
+            if fmt not in FORMATS or component.data_format != fmt or data is None:
                 return base.GrabFailed(f"unsupported payload: {fmt}, {component.data_format}")
-            if data.size != width * height:
-                return base.GrabFailed(f"Mono8 payload has {data.size} pixels, expected {width * height}")
-            pixels = data.reshape(height, width)
+            layout = pixel_spec(fmt)
+            if layout.packed:
+                if data.dtype != np.uint8:
+                    return base.GrabFailed(f"{fmt} packed payload must contain bytes")
+                try:
+                    pixels = unpack(data, fmt, width, height)
+                except ValueError as exc:
+                    return base.GrabFailed(str(exc))
+            else:
+                if data.dtype != layout.dtype or data.size != width * height * layout.channels:
+                    return base.GrabFailed(f"{fmt} payload has invalid dtype or length")
+                pixels = data.reshape(layout.shape(width, height))
             ts = self._chunk(base.MetaField.TIMESTAMP)
             hz = self.caps.tick_hz if ts is not None else None
             frame_id = self._chunk(base.MetaField.FRAME_ID)
@@ -366,8 +377,8 @@ class GenTLHandle:
                                   line_status=self._chunk(base.MetaField.LINE_STATUS),
                                   trigger_counter=self._chunk(base.MetaField.COUNTER), crc_ok=None,
                                   width=width, height=height, offset_x=int(self.n.value("OffsetX", 0)),
-                                  offset_y=int(self.n.value("OffsetY", 0)), pixel_format="Mono8",
-                                  significant_bits=8, segment=self._segment,
+                                  offset_y=int(self.n.value("OffsetY", 0)), pixel_format=fmt,
+                                  significant_bits=layout.significant_bits, segment=self._segment,
                                   tick_reset=(self._delivered == 0 and self._segment > 0 and ts is not None
                                               and self._last_ts is not None and ts < self._last_ts))
             if ts is not None:

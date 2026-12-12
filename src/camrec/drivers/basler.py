@@ -28,6 +28,8 @@ from typing import Any
 
 from camrec.core.config import CAMERA_COUNTER_POLL_S, PYLON_BUFFER_MAX, PYLON_BUFFER_MIN
 from camrec.core.log import log
+from camrec.core.pixels import FORMATS, unpack
+from camrec.core.pixels import spec as pixel_spec
 from camrec.drivers import base
 
 # chunk selector(s) per metadata field, in v5.4's enabling order; the first one the camera lists is used
@@ -40,7 +42,6 @@ _SELECTORS: dict[base.MetaField, tuple[str, ...]] = {
     base.MetaField.LINE_STATUS: ("LineStatusAll",),
     base.MetaField.COUNTER: ("CounterValue",),
 }
-_BITS = {"Mono8": 8, "Mono10": 10, "Mono12": 12, "Mono12p": 12, "Mono12Packed": 12, "Mono16": 16}
 _INTERFACE = {"BaslerUsb": "usb3", "BaslerGigE": "gige", "BaslerCamEmu": "emulated", "BaslerCameraLink": "cameralink",
               "BaslerBcon": "bcon"}
 _NEUTRAL = (("LUTEnable", False), ("Gamma", 1.0), ("BslBrightness", 0.0), ("BslContrast", 0.0),
@@ -244,8 +245,7 @@ class BaslerHandle:
         fps = n.limits("AcquisitionFrameRate")
         return base.Capabilities(
             width_max=int(width_max), height_max=int(height_max),
-            # Phase 1 records Mono8 only (plan §5.3): the other formats arrive with the pixel-format work.
-            pixel_formats=tuple(f for f in n.symbolics("PixelFormat") if f == "Mono8"),
+            pixel_formats=tuple(f for f in n.symbolics("PixelFormat") if f in FORMATS),
             binning_factors=tuple(range(bin_lim[0], bin_lim[1] + 1)) if bin_lim else (1,),
             roi_increments=incs, fps_max=fps[1] if fps else None,
             exposure_us_range=n.limits("ExposureTime"), gain_db_range=n.limits("Gain"),
@@ -510,13 +510,28 @@ class BaslerHandle:
             line_status=_chunk(res, "ChunkLineStatusAll", int), trigger_counter=_chunk(res, "ChunkCounterValue", int),
             crc_ok=crc_ok, width=int(res.Width), height=int(res.Height),
             offset_x=_safe(lambda: int(res.OffsetX), 0), offset_y=_safe(lambda: int(res.OffsetY), 0),
-            pixel_format=fmt, significant_bits=_BITS.get(fmt, 8), segment=self._segment,
+            pixel_format=fmt, significant_bits=pixel_spec(fmt).significant_bits, segment=self._segment,
             tick_reset=self._delivered == 0 and self._segment > 0 and ts is not None
             and self._last_ts is not None and ts < self._last_ts)
         if ts is not None:
             self._last_ts = ts
+        layout = pixel_spec(fmt)
+        if layout.packed:
+            # pypylon's default packed accessor may unpack into a temporary copy.
+            # Request the wire bytes explicitly so the PFNC and legacy GigE
+            # layouts are decoded by the same code as the fake/GenTL routes.
+            with res.GetArrayZeroCopy(raw=True) as raw:
+                arr = unpack(raw, fmt, meta.width, meta.height)
+                del raw  # pypylon requires the buffer view to die before context exit
+            res.Release()
+            self._delivered += 1
+            return base.Frame(arr, meta)
         ctx = res.GetArrayZeroCopy()
         arr = ctx.__enter__()
+        if arr.shape != layout.shape(meta.width, meta.height) or arr.dtype != layout.dtype:
+            del arr
+            ctx.__exit__(None, None, None)
+            raise base.DriverError(f"{self.info.serial}: {fmt} payload shape or dtype is invalid")
         self._delivered += 1
         serial = self.info.serial
 

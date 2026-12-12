@@ -43,6 +43,7 @@ from camrec.core.encoders import choose_preset, encoder_args, encoder_label
 from camrec.core.frames import EncStats, est_ratio
 from camrec.core.jobs import ChunkJob, JoinJob
 from camrec.core.log import RL, log
+from camrec.core.pixels import spec as pixel_spec
 from camrec.core.recovery import chunk_stems, join_precheck, joined_path, load_csv_md5s, parse_framemd5
 from camrec.core.schemas import stamp
 from camrec.core.speed import saved_speed_table
@@ -436,6 +437,10 @@ class ChunkEncoder:
     def _process(self, job: ChunkJob):
         fb = job.frame_bytes
         prof = CODECS[job.codec]
+        layout = pixel_spec(job.pixel_format)
+        if not prof["lossless"] and layout.significant_bits > 8:
+            log.warning(f"{job.stem}: {job.codec} encodes {layout.significant_bits}-bit {job.pixel_format} "
+                        "through 8-bit yuv420p; precision reduction is recorded in chunk verification")
         raw_size = job.raw_path.stat().st_size
         n, tail = divmod(raw_size, fb)
         mode = "raw" if job.recovery else "csv"
@@ -476,7 +481,7 @@ class ChunkEncoder:
             t0 = time.monotonic()
             cmd = [
                 self.ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
-                "-f", "rawvideo", "-pix_fmt", "gray",
+                "-f", "rawvideo", "-pix_fmt", pixel_spec(job.pixel_format).ffmpeg_pix_fmt,
                 "-video_size", f"{job.width}x{job.height}",
                 "-framerate", f"{job.fps:.6f}",
                 "-i", str(job.raw_path),
@@ -535,6 +540,9 @@ class ChunkEncoder:
             "preset": job.preset,
             "crf": job.crf,
         })
+        if not prof["lossless"] and layout.significant_bits > 8:
+            ch["precision_reduction"] = {"source_bits": layout.significant_bits, "encoded_bits": 8,
+                                         "method": "full-range yuv420p conversion"}
         if prof["lossless"]:
             method = ("decode FFV1 (fps_mode passthrough) and compare every frame: MD5 recorded "
                       "at acquisition, or byte-for-byte against the RAW chunk; exact frame count")
@@ -542,7 +550,8 @@ class ChunkEncoder:
             method = (f"decode {prof['name']} (fps_mode passthrough), exact frame count; every RAW "
                       "frame's MD5 compared with the MD5 recorded at acquisition; every decoded frame "
                       f"compared with its RAW frame: PSNR >= {MIN_FRAME_PSNR_DB:g} dB and "
-                      f"|mean bias| <= {MAX_MEAN_BIAS:g} grey levels (visually lossless, not bit-exact)")
+                      f"|mean bias| <= {quality['max_mean_bias_allowed']:g} stored LSBs "
+                      "(visually lossless, not bit-exact)")
         info["verification"] = {
             "method": method,
             "mode": mode,
@@ -627,11 +636,13 @@ class ChunkEncoder:
 
     def _verify(self, job: ChunkJob, video: Path, n: int, md5s: dict, mode: str, ff_log: Path):
         fb = job.frame_bytes
+        layout = pixel_spec(job.pixel_format)
+        bias_limit = MAX_MEAN_BIAS * (1 << max(0, layout.significant_bits - 8))
         cmd = [
             self.ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error",
             "-threads", str(self.threads),
             "-i", str(video), "-map", "0:v:0", *self.fps_mode_args,
-            "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1",
+            "-f", "rawvideo", "-pix_fmt", pixel_spec(job.pixel_format).ffmpeg_pix_fmt, "pipe:1",
         ]
         buf = bytearray(fb)
         mv = memoryview(buf)
@@ -676,7 +687,7 @@ class ChunkEncoder:
                                 raw_vs_csv.append(i)
                             else:
                                 n_md5 += 1
-                        psnr, bias, maxabs = frame_quality(mv, rmv)
+                        psnr, bias, maxabs = frame_quality(mv, rmv, pixel_format=job.pixel_format)
                         q_sum += psnr
                         if psnr < q_min:
                             q_min, q_worst = psnr, i
@@ -687,9 +698,9 @@ class ChunkEncoder:
                             failure = (f"frame {i}: PSNR {psnr:.1f} dB is below the minimum "
                                        f"{MIN_FRAME_PSNR_DB:g} dB")
                             break
-                        if abs(bias) > MAX_MEAN_BIAS:
+                        if abs(bias) > bias_limit:
                             failure = (f"frame {i}: decoded brightness differs from the RAW by "
-                                       f"{bias:+.2f} grey levels on average (max {MAX_MEAN_BIAS:g})")
+                                       f"{bias:+.2f} stored LSBs on average (max {bias_limit:g})")
                             break
                         continue
                     expected = md5s.get(i) if mode == "csv" else None
@@ -737,7 +748,8 @@ class ChunkEncoder:
                 "max_abs_error": q_maxabs,
                 "max_mean_bias": round(q_bias, 3),
                 "min_psnr_required_db": MIN_FRAME_PSNR_DB,
-                "max_mean_bias_allowed": MAX_MEAN_BIAS,
+                "max_mean_bias_allowed": bias_limit,
+                "psnr_peak": layout.psnr_peak,
             }
         return raw_vs_csv, n_md5, n_raw, quality, decoded
 
@@ -790,7 +802,8 @@ class ChunkEncoder:
             log.warning(f"Join {root.name}: NOT joined: the recording closed {expected} chunk(s) but "
                         f"{len(chunks)} verified chunk video(s) exist. The chunks are kept.")
             return
-        geo = {(c.get("width"), c.get("height"), c.get("codec")) for _, c, _ in chunks}
+        geo = {(c.get("width"), c.get("height"), c.get("codec"), c.get("pixel_format", "Mono8"))
+               for _, c, _ in chunks}
         if len(geo) != 1:
             log.warning(f"Join {root.name}: NOT joined: chunks differ in frame size or codec. The chunks are kept.")
             return
@@ -805,6 +818,7 @@ class ChunkEncoder:
                         "nobody approved a mixed recording. The chunks are kept.")
             return
         codec = chunks[0][1].get("codec") or "FFV1"
+        pixel_format = chunks[0][1].get("pixel_format") or "Mono8"
         if mixed and CODECS[codec]["lossless"]:
             log.warning(f"Join {root.name}: NOT joined: FFV1 chunks with different settings. The chunks are kept.")
             return
@@ -974,8 +988,8 @@ class ChunkEncoder:
                 self._set_state(f"joining {root.name}: decoding every frame to check", root.name)
                 want = []
                 for stem, ch, mkv in chunks:
-                    want += self._decoded_md5s(root, stem, mkv, int(ch["verified_frames"]), ff_log)
-                got, _ed, _, _tb = self._frame_md5s(tmp, root, ff_log)
+                    want += self._decoded_md5s(root, stem, mkv, int(ch["verified_frames"]), ff_log, pixel_format)
+                got, _ed, _, _tb = self._frame_md5s(tmp, root, ff_log, pixel_format)
                 if len(got) != total:
                     raise RuntimeError(f"joined file decodes to {len(got)} frames, expected {total}")
                 if got != want:
@@ -1143,25 +1157,27 @@ class ChunkEncoder:
         if med <= 0 or d.min() < 0.5 * med or d.max() > 1.5 * med:
             raise RuntimeError(f"joined file has irregular frame times (step {d.min()}..{d.max()}, median {med:g})")
 
-    def _frame_md5s(self, video: Path, work: Path, ff_log: Path):
-        """MD5 of every DECODED frame (as gray, like the RAW)."""
+    def _frame_md5s(self, video: Path, work: Path, ff_log: Path, pixel_format: str = "Mono8"):
+        """MD5 of every decoded frame in its canonical RAW pixel layout."""
         out = work / ".framemd5_dec.tmp"
         out.unlink(missing_ok=True)
         try:
             self._run_to_end([self.ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
                               "-threads", str(self.threads), "-i", str(video), "-map", "0:v:0",
-                              *self.fps_mode_args, "-pix_fmt", "gray", "-f", "framemd5", str(out)], ff_log)
+                              *self.fps_mode_args, "-pix_fmt", pixel_spec(pixel_format).ffmpeg_pix_fmt,
+                              "-f", "framemd5", str(out)], ff_log)
             return parse_framemd5(out)
         finally:
             out.unlink(missing_ok=True)
 
-    def _decoded_md5s(self, root: Path, stem: str, mkv: Path, n: int, ff_log: Path) -> list[str]:
+    def _decoded_md5s(self, root: Path, stem: str, mkv: Path, n: int, ff_log: Path,
+                      pixel_format: str = "Mono8") -> list[str]:
         p = root / f"{stem}{DECODED_MD5_SUFFIX}"
         if p.exists():
             got = [x.strip() for x in p.read_text(encoding="ascii").splitlines() if x.strip()]
             if len(got) == n:
                 return got
-        got, _e, _p, _tb = self._frame_md5s(mkv, root, ff_log)
+        got, _e, _p, _tb = self._frame_md5s(mkv, root, ff_log, pixel_format)
         if len(got) != n:
             raise RuntimeError(f"{stem}: decodes to {len(got)} frames, {n} were verified")
         return got

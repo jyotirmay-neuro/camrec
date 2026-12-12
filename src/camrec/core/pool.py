@@ -22,12 +22,13 @@ class FramePool:
     starts. Running out of RAM is detected up front, never mid-recording,
     and steady-state recording allocates nothing."""
 
-    def __init__(self, n_frames: int, height: int, width: int):
-        self.shape = (height, width)
-        self.frame_bytes = height * width
+    def __init__(self, n_frames: int, height: int, width: int, *, dtype=np.uint8, channels: int = 1):
+        self.shape = (height, width, channels) if channels > 1 else (height, width)
+        self.dtype = np.dtype(dtype)
+        self.frame_bytes = height * width * channels * self.dtype.itemsize
         self.buffers = []
         for _ in range(n_frames):
-            b = np.empty(self.shape, dtype=np.uint8)
+            b = np.empty(self.shape, dtype=self.dtype)
             b.fill(0)   # commit physical pages now
             self.buffers.append(b)
         self.n = n_frames

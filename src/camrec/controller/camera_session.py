@@ -42,6 +42,7 @@ from camrec.core.disk import free_bytes
 from camrec.core.encoders import choose_encoder, encoder_args, encoder_label
 from camrec.core.frames import _END, AcqStats, EventItem, FramePacket, SegmentBreak
 from camrec.core.log import LOG_DATEFMT, LOG_FORMAT, RL, log
+from camrec.core.pixels import spec as pixel_spec
 from camrec.core.pool import FramePool
 from camrec.core.ram_budget import ram_budget
 from camrec.core.raw_writer import RawChunkWriter, RecordingSession
@@ -143,7 +144,8 @@ class CameraSession:
             width, height = 2064 // b, 1552 // b
         codec = cfg.encoder if cfg.encoder == C.FAKE_GPU_ENCODER and not C.CODECS[cfg.codec]["lossless"] else cfg.codec
         return {"serial": self.serial, "width": int(width), "height": int(height),
-                "fps": float(fps or C.DEFAULT_FPS), "bytes_per_pixel": 1, "codec": codec,
+                "fps": float(fps or C.DEFAULT_FPS), "bytes_per_pixel": pixel_spec(cfg.pixel_format).bytes_per_pixel,
+                "codec": codec,
                 "duration": cfg.duration.total_seconds() if cfg.duration is not None else None}
 
     def descriptor_level(self, scope: str = "record") -> str:
@@ -427,9 +429,12 @@ class Recording:
             roi=tuple(s["roi"]) if s.get("roi") else None, pixel_format=cfg.pixel_format))
         for w in applied.warnings:
             log.warning(f"{info.serial}: {w}")
-        if applied.values.get("pixel_format") != "Mono8":
-            raise CamrecError(f"{info.serial}: pixel format {applied.values.get('pixel_format')}; only Mono8 is "
-                              "recorded in Phase 1")
+        try:
+            self.pixel = pixel_spec(str(applied.values.get("pixel_format")))
+        except ValueError as exc:
+            raise CamrecError(f"{info.serial}: {exc}") from exc
+        if self.pixel.name != cfg.pixel_format:
+            raise CamrecError(f"{info.serial}: requested {cfg.pixel_format}, camera applied {self.pixel.name}")
         self.applied = applied.values
         _x, _y, self.width, self.height = (int(v) for v in applied.values["roi"])
         self.fps = float(applied.values.get("fps") or s.get("fps") or C.DEFAULT_FPS)
@@ -442,7 +447,7 @@ class Recording:
         handle.on_removed(self._removed.set)
 
         # RAM pool (v5.4 sizing, capped at POOL_MAX_SECONDS of video)
-        fb = self.width * self.height
+        fb = self.pixel.frame_bytes(self.width, self.height)
         pool_bytes = cfg.ram_buffer_bytes or ctl.auto_pool_bytes()
         n = max(C.POOL_MIN_FRAMES, min(int(pool_bytes // fb), int(self.fps * POOL_MAX_SECONDS)))
         avail = available_ram_bytes()
@@ -458,7 +463,7 @@ class Recording:
                     f"{mib(C.POOL_MIN_FRAMES * fb + C.RAM_HEADROOM_BYTES):,.0f} MiB")
             log.warning(f"{info.serial}: RAM buffer reduced to {n2} frames ({mib(n2 * fb):,.0f} MiB): low free RAM.")
             n = n2
-        pool = FramePool(n, self.height, self.width)
+        pool = FramePool(n, self.height, self.width, dtype=self.pixel.dtype, channels=self.pixel.channels)
         self._ram_key = f"{info.serial}:{id(self)}"
         locked = ram_budget.lock(self._ram_key, pool.buffers)
         total = n * fb
@@ -479,7 +484,8 @@ class Recording:
         # hard capacity rules (a)-(c) for this camera (plan §7.3); warnings are the session pre-flight's job
         from camrec import capacity
         plan_cam = {"serial": info.serial, "width": self.width, "height": self.height, "fps": self.fps,
-                    "bytes_per_pixel": 1, "codec": enc if enc == C.FAKE_GPU_ENCODER else cfg.codec,
+                    "bytes_per_pixel": self.pixel.bytes_per_pixel,
+                    "codec": enc if enc == C.FAKE_GPU_ENCODER else cfg.codec,
                     "duration": cfg.duration.total_seconds() if cfg.duration is not None else None}
         machine = capacity.measure_machine(ctl.output_dir, self.env, disk_test=False)
         hard = capacity.hard_refusals([plan_cam], ctl.output_dir, None, cfg.codec, machine)
@@ -537,7 +543,7 @@ class Recording:
         encoder_service.attach(root, lambda ev, part=rs: self._offer_event_to(part, ev),
                                gpu_fail_on_chunk=self._fake_gpu_fault())
         self._queue_event("recording_started",
-                          f"{self.width}x{self.height} Mono8 @ {self.fps:g} fps, {cfg.codec} "
+                          f"{self.width}x{self.height} {self.pixel.name} @ {self.fps:g} fps, {cfg.codec} "
                           f"({self.encoder_binding['label']}), duration "
                           f"{schema.format_duration(cfg.duration)}")
         nbuf = int(np.clip(C.PYLON_BUFFER_BYTES // max(1, fb), C.PYLON_BUFFER_MIN, C.PYLON_BUFFER_MAX))
@@ -550,7 +556,7 @@ class Recording:
 
     def _session_json(self, camera_info: dict, settings: dict, pool_frames: int,
                       rs: RecordingSession | None = None) -> dict:
-        cfg, fb = self.cfg, self.width * self.height
+        cfg, fb = self.cfg, self.pixel.frame_bytes(self.width, self.height)
         rs = rs or self.rs
         return {
             "app_version": __version__,
@@ -559,6 +565,8 @@ class Recording:
             "subject_id": self.cam.subject_id,
             "session": self.session.folder.name,
             "camera": camera_info,
+            "pixel": {"pfnc": self.pixel.name, "significant_bits": self.pixel.significant_bits,
+                      "ffmpeg_pix_fmt": self.pixel.ffmpeg_pix_fmt, "cfa_pattern": self.pixel.cfa_pattern},
             "descriptor": descriptors.summary_fields(self.descriptor),
             "settings": settings,
             "duration": self._duration_dict(),
@@ -927,13 +935,19 @@ class Recording:
             self.rec_start_mono_ns = mono_ns
 
         arr = frame.pixels
-        if arr.dtype != np.uint8 or arr.ndim != 2:
-            raise RuntimeError(f"unexpected frame buffer {arr.dtype} {arr.shape}; only Mono8 is supported")
+        if (m.pixel_format != self.pixel.name or arr.dtype != self.pixel.dtype or
+                arr.shape != self.pixel.shape(self.width, self.height)):
+            raise RuntimeError(f"unexpected {m.pixel_format} frame buffer {arr.dtype} {arr.shape}; "
+                               f"expected {self.pixel.name} {self.pixel.dtype} "
+                               f"{self.pixel.shape(self.width, self.height)}")
         self._record_frame(arr, m, idx, system_ns, mono_ns)
         if mono_ns - self._preview_at_ns >= 200_000_000:
             # A small, owned copy: the driver buffer is returned after this call.
-            step = max(1, int(np.ceil(max(arr.shape) / 640)))
-            self.preview_frame = np.array(arr[::step, ::step], copy=True, order="C")
+            step = max(1, int(np.ceil(max(arr.shape[:2]) / 640)))
+            preview = arr[::step, ::step]
+            if preview.dtype == np.uint16:
+                preview = np.right_shift(preview, max(0, self.pixel.significant_bits - 8)).astype(np.uint8)
+            self.preview_frame = np.array(preview, copy=True, order="C")
             self._preview_at_ns = mono_ns
         with self.stats_lock:
             self.stats.acquired += 1
@@ -987,7 +1001,7 @@ class Recording:
             camera_timestamp_s=(ts / self.tick_hz) if (ts is not None and self.tick_hz) else None,
             system_time_ns=system_ns, monotonic_ns=mono_ns, exposure_us=m.exposure_us, gain_db=m.gain_db,
             crc_ok=m.crc_ok, width=m.width, height=m.height, offset_x=m.offset_x, offset_y=m.offset_y,
-            pixel_format="Mono8", pulse_index=m.trigger_counter if self.cfg.clock != "free-run" else None,
+            pixel_format=self.pixel.name, pulse_index=m.trigger_counter if self.cfg.clock != "free-run" else None,
             line_status=m.line_status)
         with self.record_lock:
             ok = rs.accepting
@@ -1278,6 +1292,9 @@ class Recording:
         return {
             "app_version": __version__,
             "camera": {"vendor": self.info.vendor, "model": self.info.model, "serial": self.info.serial},
+            "pixel": {"pfnc": self.pixel.name, "significant_bits": self.pixel.significant_bits,
+                      "ffmpeg_pix_fmt": self.pixel.ffmpeg_pix_fmt, "cfa_pattern": self.pixel.cfa_pattern},
+            "verification": {"psnr_peak": self.pixel.psnr_peak},
             "subject_id": self.cam.subject_id,
             "descriptor": descriptors.summary_fields(self.descriptor),
             "duration": self._duration_dict(),

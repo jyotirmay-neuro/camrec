@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from camrec.core.pixels import spec as pixel_spec
+
 # ---------------------------------------------------------------------------
 # Chunk encoder / verifier
 # ---------------------------------------------------------------------------
@@ -29,13 +31,14 @@ class ChunkJob:
     preset: str = ""
     crf: float | None = None            # quality value of the encoder (CRF / CQ / QP)
     encoder: str = ""                   # ffmpeg encoder; "" = the codec's CPU encoder
+    pixel_format: str = "Mono8"
     gpu_failures: int = 0
     pending_decision: Any = None        # camrec: parked until the mixed-encoder question is answered
     pending_reason: str = ""
 
     @property
     def frame_bytes(self) -> int:
-        return self.width * self.height
+        return pixel_spec(self.pixel_format).frame_bytes(self.width, self.height)
 
 
 @dataclass

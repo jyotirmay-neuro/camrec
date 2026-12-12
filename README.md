@@ -16,12 +16,17 @@ your setup before using camrec for an experiment.
 | Camera | Version 0.1 status |
 | --- | --- |
 | Basler | Native `pypylon` driver included; physical camera validation is still pending. |
-| Teledyne FLIR USB3/GigE with Mono8 | GenTL driver included. Install the Spinnaker SDK and `camrec[flir]`; physical camera validation is pending. |
+| Teledyne FLIR USB3/GigE | GenTL driver included. Install the Spinnaker SDK and `camrec[flir]`; physical camera validation is pending. |
 
 FLIR needs the [Spinnaker GenTL producer](https://softwareservices.flir.com/Spinnaker/4.4/guides/genicam-gentl.html)
 from Teledyne's SDK. Set `CAMREC_GENTL_CTI` to the full path of its `.cti` file,
 or make its directory available through `GENICAM_GENTL64_PATH`. Run `camrec doctor flir`
-to check discovery. The driver uses Mono8 for this version; model-specific
+to check discovery. Supported pixel formats are Mono8/10/12/16, Mono10p,
+Mono12p, Mono12Packed, Bayer 8-bit and RGB/BGR8 when the camera advertises
+them. Packed frames are stored as 16-bit samples in RAW files. H.264/H.265
+recordings of higher-bit-depth frames currently convert to 8-bit video;
+the conversion is recorded in the chunk verification data. Use FFV1 for
+bit-exact high-depth recordings. Model-specific
 timing and electrical features require [hardware qualification](docs/HARDWARE_VALIDATION.md).
 
 Basler can also use its GenTL producer for a headless recording trial. Install
