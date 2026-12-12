@@ -1,0 +1,2 @@
+.[dev,gui,basler,gentl]
+numpy<2

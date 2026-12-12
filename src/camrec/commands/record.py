@@ -71,7 +71,8 @@ def run(args: Namespace) -> int:
                 signal.signal(getattr(signal, name), on_signal)
 
     try:
-        sess = ctl.open_session(vendor=s.vendor, codec=s.codec, encoder=s.encoder, chunk_minutes=s.chunk_minutes,
+        sess = ctl.open_session(vendor=s.vendor, route=s.route or None, codec=s.codec, encoder=s.encoder,
+                                chunk_minutes=s.chunk_minutes,
                                 ram_buffer_bytes=s.ram_buffer_bytes)
         cams = []
         try:

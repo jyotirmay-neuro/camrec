@@ -1,7 +1,7 @@
-"""FLIR USB3/GigE cameras through the Spinnaker GenTL producer and Harvesters.
+"""Basler and FLIR USB3/GigE cameras through their own GenTL producers and Harvesters.
 
-The producer is installed with Spinnaker; camrec never loads a Basler producer
-for a FLIR session. Unsupported fields stay unknown, rather than being inferred.
+The FLIR producer is installed with Spinnaker. A session loads only its vendor's
+producer. Unsupported fields stay unknown, rather than being inferred.
 """
 
 from __future__ import annotations
@@ -47,6 +47,8 @@ def allowed_producer(producer: str, camera_vendor: str = "flir") -> bool:
     name = producer.casefold()
     if camera_vendor.casefold() == "flir":
         return any(token in name for token in ("flir", "spinnaker", "point grey"))
+    if camera_vendor.casefold() == "basler":
+        return "basler" in name
     return camera_vendor.casefold() in name
 
 
@@ -55,14 +57,20 @@ def _is_flir_vendor(vendor: str) -> bool:
     return "flir" in name or "point grey" in name
 
 
-def _cti_paths(env: Mapping[str, str]) -> list[Path]:
+def _matches_vendor(vendor: str, expected: str) -> bool:
+    if expected == "flir":
+        return _is_flir_vendor(vendor)
+    return expected.casefold() in vendor.casefold()
+
+
+def _cti_paths(env: Mapping[str, str], vendor: str = "flir") -> list[Path]:
     explicit = env.get("CAMREC_GENTL_CTI", "").strip()
     if explicit:
         return [Path(explicit)]
     result: list[Path] = []
     for folder in env.get("GENICAM_GENTL64_PATH", "").split(os.pathsep):
         if folder:
-            result.extend(p for p in Path(folder).glob("*.cti") if allowed_producer(p.name))
+            result.extend(p for p in Path(folder).glob("*.cti") if allowed_producer(p.name, vendor))
     return result
 
 
@@ -451,24 +459,29 @@ class GenTLHandle:
 
 
 class GenTLDriver:
-    name = "flir"
     route = "gentl"
 
-    def __init__(self, env: Mapping[str, str] | None = None, harvester=None, harvester_factory=None):
+    def __init__(self, env: Mapping[str, str] | None = None, harvester=None, harvester_factory=None,
+                 vendor: str = "flir"):
+        if vendor not in ("basler", "flir"):
+            raise ValueError(f"GenTL route does not support vendor {vendor!r}")
+        self.name = self.vendor = vendor
         self.env = os.environ if env is None else env
         self._factory = harvester_factory
         if harvester is None and harvester_factory is None:
             try:
                 from harvesters.core import Harvester
             except ImportError as exc:
-                raise base.DriverError("Harvesters is missing; install camrec[flir] and the Spinnaker SDK") from exc
+                extra = "flir" if vendor == "flir" else "gentl"
+                raise base.DriverError(f"Harvesters is missing; install camrec[{extra}] for the {vendor} GenTL route") from exc
             self._factory = Harvester
-        self._paths = _cti_paths(self.env) if harvester is None else []
+        self._paths = _cti_paths(self.env, vendor) if harvester is None else []
         if harvester is None and not self._paths and harvester_factory is None:
-            raise base.DriverError("Spinnaker GenTL .cti not found; set CAMREC_GENTL_CTI to its path")
+            producer = "Spinnaker" if vendor == "flir" else "Basler"
+            raise base.DriverError(f"{producer} GenTL .cti not found; set CAMREC_GENTL_CTI to its path")
         for path in self._paths:
-            if not path.is_file() or not allowed_producer(path.name):
-                raise base.DriverError(f"FLIR session requires a Spinnaker/FLIR GenTL producer: {path}")
+            if not path.is_file() or not allowed_producer(path.name, vendor):
+                raise base.DriverError(f"{vendor} session requires its own GenTL producer: {path}")
         self.harvester = harvester if harvester is not None else self._new_harvester()
         self.refresh()
 
@@ -479,7 +492,7 @@ class GenTLDriver:
                 h.add_file(str(path))
             return h
         except Exception as exc:  # noqa: BLE001
-            raise base.DriverError(f"Spinnaker GenTL producer could not be loaded: {exc}") from exc
+            raise base.DriverError(f"{self.vendor} GenTL producer could not be loaded: {exc}") from exc
 
     def make_acquirer(self, serial: str):
         """Each stream owns a separate Harvester; discovery updates cannot invalidate it."""
@@ -489,9 +502,9 @@ class GenTLDriver:
                 h.update()
             device = next((d for d in h.device_info_list
                            if str(d.property_dict.get("serial_number")) == serial
-                           and _is_flir_vendor(str(d.property_dict.get("vendor", "")))), None)
+                           and _matches_vendor(str(d.property_dict.get("vendor", "")), self.vendor)), None)
             if device is None:
-                raise base.DeviceNotFound(f"no FLIR camera with serial {serial!r}")
+                raise base.DeviceNotFound(f"no {self.vendor} camera with serial {serial!r}")
             return h, h.create(device)
         except Exception:
             if h is not self.harvester:
@@ -506,7 +519,7 @@ class GenTLDriver:
 
     def _devices(self):
         return [d for d in self.harvester.device_info_list
-                if _is_flir_vendor(str(d.property_dict.get("vendor", "")))]
+                if _matches_vendor(str(d.property_dict.get("vendor", "")), self.vendor)]
 
     def find(self, serial: str):
         return next((d for d in self._devices() if str(d.property_dict.get("serial_number")) == serial), None)
@@ -514,7 +527,7 @@ class GenTLDriver:
     def _info(self, device) -> base.DeviceInfo:
         d = device.property_dict
         transport = str(d.get("tl_type", "")).upper()
-        return base.DeviceInfo(vendor="flir", model=str(d.get("model", "")),
+        return base.DeviceInfo(vendor=self.vendor, model=str(d.get("model", "")),
                                serial=str(d.get("serial_number", "")),
                                interface=_INTERFACE.get(transport, transport.lower() or "unknown"),
                                firmware=str(d.get("version") or ""), user_id=str(d.get("user_defined_name") or ""),
@@ -528,7 +541,7 @@ class GenTLDriver:
         self.refresh()
         device = self.find(serial)
         if device is None:
-            raise base.DeviceNotFound(f"no FLIR camera with serial {serial!r}")
+            raise base.DeviceNotFound(f"no {self.vendor} camera with serial {serial!r}")
         try:
             return GenTLHandle(self, self._info(device))
         except Exception as exc:  # noqa: BLE001

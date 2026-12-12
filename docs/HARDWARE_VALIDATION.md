@@ -24,11 +24,14 @@ capture important data.
 These trials need to be repeated on each recording computer and camera model
 before an unattended run.
 
-The Basler pypylon and FLIR Spinnaker GenTL drivers are implemented. Neither
+The Basler pypylon and GenTL routes and FLIR Spinnaker GenTL driver are implemented. None
 has completed an on-device qualification for this version. For FLIR, include
 GenTL buffer release, reconnect during multi-camera recording, chunk timestamps,
 frame IDs, and the camera's transport counters in the trial. Unknown counters
 remain unreported; a verified video alone does not establish zero camera loss.
+For Basler GenTL, repeat the buffer release, reconnect, timestamp, frame ID,
+and counter checks with a Basler producer. Test the same serial through pypylon
+and GenTL separately; both routes must respect the same recording lock.
 
 ## Before using SyncLink
 

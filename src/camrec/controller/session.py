@@ -59,7 +59,7 @@ class Session:
         self.controller = controller
         self.vendor = vendor.lower()
         expected_route = {"basler": "pylon", "flir": "gentl"}.get(self.vendor)
-        if route is not None and route != expected_route:
+        if route is not None and route != expected_route and not (self.vendor == "basler" and route == "gentl"):
             raise ValueError(f"{self.vendor} camera route {route!r} is unavailable")
         self.route = route or expected_route
         self.name = sanitize_name(name or f"session_{datetime.now().strftime('%Y%m%d_%H%M%S')}")
@@ -82,7 +82,14 @@ class Session:
     # ------------------------------------------------------------------ cameras
 
     def _devices(self) -> dict[str, base.DeviceInfo]:
+        if self.vendor == "basler" and self.route == "gentl":
+            devices = {d.serial: d for d in self.controller.enumerate() if d.vendor != self.vendor}
+            devices.update({d.serial: d for d in self.driver().enumerate()})
+            return devices
         return {d.serial: d for d in self.controller.enumerate()}
+
+    def driver(self) -> base.CameraDriver:
+        return self.controller.driver(self.vendor, self.route)
 
     def available_cameras(self) -> list[AvailableCamera]:
         out = []

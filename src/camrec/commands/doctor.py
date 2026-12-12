@@ -19,24 +19,30 @@ def run(args) -> int:
         print("See docs/INSTALL_MACOS.md. No Mac recording or eight-hour soak has been verified.")
         print("For FLIR, install camrec[flir] and the Spinnaker GenTL producer, then run camrec doctor flir.")
         return 0
-    if args.target == "flir":
+    if args.target in ("flir", "basler-gentl"):
         import os
 
         from camrec.drivers.genicam import GenTLDriver, _cti_paths
 
-        print("FLIR setup: use Python 3.12, install camrec[flir], then install the Teledyne FLIR Spinnaker SDK.")
-        paths = _cti_paths(os.environ)
+        vendor = "flir" if args.target == "flir" else "basler"
+        label = "FLIR" if vendor == "flir" else "Basler"
+        producer = "Spinnaker" if vendor == "flir" else "Basler"
+        extra = "flir" if vendor == "flir" else "gentl"
+        print(f"{label} GenTL setup: use Python 3.12, install camrec[{extra}], then install the "
+              f"{producer} GenTL producer.")
+        paths = _cti_paths(os.environ, vendor)
         if not paths:
-            print("Spinnaker GenTL producer not found. Set CAMREC_GENTL_CTI to its .cti file path.", file=sys.stderr)
+            print(f"{producer} GenTL producer not found. Set CAMREC_GENTL_CTI to its .cti file path.",
+                  file=sys.stderr)
             return 2
         print("GenTL producers: " + ", ".join(map(str, paths)))
         try:
-            cameras = GenTLDriver().enumerate()
+            cameras = GenTLDriver(vendor=vendor).enumerate()
         except Exception as exc:  # noqa: BLE001 - report SDK/driver setup errors to the user
-            print(f"FLIR discovery failed: {exc}", file=sys.stderr)
+            print(f"{label} GenTL discovery failed: {exc}", file=sys.stderr)
             return 2
         if not cameras:
-            print("No FLIR camera found. Check SpinView and the camera connection.", file=sys.stderr)
+            print(f"No {label} camera found. Check its viewer and camera connection.", file=sys.stderr)
             return 1
         for camera in cameras:
             print(f"Found {camera.model} serial {camera.serial} ({camera.interface})")

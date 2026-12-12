@@ -17,21 +17,25 @@ from camrec.drivers.base import CameraDriver
 FAKE_ROUTE_VAR = "CAMREC_FAKE_ROUTE"
 
 
-def get_driver(vendor: str, env: Mapping[str, str] | None = None) -> CameraDriver:
+def get_driver(vendor: str, env: Mapping[str, str] | None = None, route: str | None = None) -> CameraDriver:
     env = os.environ if env is None else env
+    default_route = {"basler": "pylon", "flir": "gentl"}.get(vendor)
+    route = route or default_route
+    if route not in (default_route, "gentl") or (route == "gentl" and vendor not in ("basler", "flir")):
+        raise ValueError(f"{vendor} camera route {route!r} is unavailable")
     if env.get("CAMREC_FAKE_RIG"):
         from camrec.drivers.fake import FakeDriver
         fake = FakeDriver(env=env)
-        if vendor == "basler" and env.get(FAKE_ROUTE_VAR) == "pylon":
+        if vendor == "basler" and route == "pylon" and env.get(FAKE_ROUTE_VAR) == "pylon":
             from camrec.drivers.basler import BaslerDriver
             from camrec.testing import fakepylon
             return BaslerDriver(pylon=fakepylon.bound(fake.devices))
         return fake
-    if vendor == "basler":
+    if vendor == "basler" and route == "pylon":
         from camrec.drivers.basler import BaslerDriver
         return BaslerDriver()
-    if vendor == "flir":
+    if route == "gentl":
         from camrec.drivers.genicam import GenTLDriver
 
-        return GenTLDriver(env=env)
+        return GenTLDriver(env=env, vendor=vendor)
     raise NotImplementedError(f"no native camera driver is available for vendor {vendor!r}")

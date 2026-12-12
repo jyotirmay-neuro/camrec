@@ -9,6 +9,11 @@ on:
   pull_request:
     paths-ignore: ["docs/**", "**/*.md", "LICENSE"]
   workflow_dispatch:
+    inputs:
+      phase2_py310:
+        description: Run the optional Python 3.10 and NumPy 1 golden gate
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -19,6 +24,7 @@ concurrency:
 
 jobs:
   test:
+    if: github.event_name != 'workflow_dispatch' || !inputs.phase2_py310
     name: ${{ matrix.os }} / py${{ matrix.python }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -75,3 +81,22 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         shell: bash
         run: $PY -m pytest tests/acceptance -m phase1 -q --timeout 3600 -p no:cacheprovider
+
+  py310-golden:
+    if: github.event_name == 'workflow_dispatch' && inputs.phase2_py310
+    name: Python 3.10 / NumPy 1 golden gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      UV_PYTHON_PREFERENCE: only-managed
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: astral-sh/setup-uv@v6
+      - name: Install locked dependencies
+        run: |
+          uv venv --seed --python 3.10 .venv
+          uv pip sync --python .venv/bin/python requirements-lock/py310-numpy1.txt
+      - name: Verify v5.4 golden on Python 3.10
+        run: .venv/bin/python -m pytest tests/unit/testing/test_legacy_runner.py tests/unit/drivers/test_basler_driver.py -q

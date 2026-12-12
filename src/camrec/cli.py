@@ -115,7 +115,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--sync-device")
 
     p = subs.add_parser("doctor", help="print setup steps for this OS or SDK")
-    p.add_argument("target", choices=("linux", "flir", "macos"))
+    p.add_argument("target", choices=("linux", "flir", "basler-gentl", "macos"))
     p.add_argument("--dry-run", action="store_true")
 
     p = subs.add_parser("flash", help="flash a sync device pack")

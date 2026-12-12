@@ -32,6 +32,7 @@ _ROTATE_RE = re.compile(r"^(off|\d+(\.\d+)?h|at \d{2}:\d{2})$")
 @dataclass
 class SessionConfig:
     vendor: str
+    route: str = ""
     codec: str = schema.get("codec").default
     encoder: str = schema.get("encoder").default
     chunk_minutes: float = schema.get("chunk_minutes").default
@@ -102,11 +103,17 @@ def parse_profile(data: dict) -> Profile:
                            f"{PROFILE_SCHEMA_VERSION})")
 
     s = data["session"]
-    _check_keys("session", s, {"vendor", "codec", "encoder", "chunk_minutes", "output_dir", "ram_buffer_bytes"},
+    _check_keys("session", s, {"vendor", "route", "codec", "encoder", "chunk_minutes", "output_dir", "ram_buffer_bytes"},
                 {"vendor"})
     if not isinstance(s["vendor"], str) or not s["vendor"]:
         raise ProfileError("session.vendor: required (e.g. 'basler')")
     session = SessionConfig(vendor=s["vendor"].lower())
+    if "route" in s:
+        route = s["route"]
+        if not isinstance(route, str) or route not in ({"basler": ("pylon", "gentl"),
+                                                      "flir": ("gentl",)}.get(session.vendor, ())):
+            raise ProfileError(f"session.route: {route!r} is unavailable for {session.vendor}")
+        session.route = route
     for key in ("codec", "encoder", "chunk_minutes", "output_dir", "ram_buffer_bytes"):
         if key in s:
             setattr(session, key, _setting(f"session.{key}", key, s[key]))
@@ -202,6 +209,8 @@ def to_toml(profile: Profile) -> str:
     s = profile.session
     session = tomlkit.table()
     session.update({"vendor": s.vendor, "codec": s.codec, "encoder": s.encoder, "chunk_minutes": s.chunk_minutes})
+    if s.route:
+        session["route"] = s.route
     if s.output_dir:
         session["output_dir"] = s.output_dir
     if s.ram_buffer_bytes:

@@ -79,11 +79,13 @@ class Controller:
 
     # ------------------------------------------------------------------ drivers and devices
 
-    def driver(self, vendor: str) -> base.CameraDriver:
+    def driver(self, vendor: str, route: str | None = None) -> base.CameraDriver:
+        default_route = {"basler": "pylon", "flir": "gentl"}.get(vendor)
+        key = vendor if route in (None, default_route) else f"{vendor}:{route}"
         with self._lock:
-            drv = self._drivers.get(vendor)
+            drv = self._drivers.get(key)
             if drv is None:
-                drv = self._drivers[vendor] = get_driver(vendor, self.env)
+                drv = self._drivers[key] = get_driver(vendor, self.env, route=route)
             return drv
 
     def library(self):

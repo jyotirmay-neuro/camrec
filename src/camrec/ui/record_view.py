@@ -524,6 +524,9 @@ class RecordView(QWidget):
             return False
         try:
             profile = load_profile(path)
+            if profile.session.route and profile.session.route != {"basler": "pylon", "flir": "gentl"}.get(
+                    profile.session.vendor):
+                raise ValueError("this profile uses an alternate camera route; run it with camrec record")
             if len(profile.groups) > 1:
                 raise ValueError("the GUI supports one sync group per session")
             if profile.session.vendor != self.session.vendor:

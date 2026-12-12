@@ -124,7 +124,7 @@ class CameraSession:
         width = height = None
         fps = s.get("fps")
         try:
-            handle = self.session.controller.driver(self.info.vendor).open(self.serial)
+            handle = self.session.driver().open(self.serial)
             try:
                 width, height = handle.caps.width_max, handle.caps.height_max
                 if fps is None:
@@ -278,7 +278,7 @@ class CameraSession:
         def run():
             handle = None
             try:
-                handle = self.session.controller.driver(self.info.vendor).open(self.serial)
+                handle = self.session.driver().open(self.serial)
                 handle.lock_fixed()
                 handle.apply(base.ImageSettings())
                 handle.enable_metadata(set(base.MetaField))
@@ -410,7 +410,7 @@ class Recording:
             raise CameraInUse(f"camera {info.serial} is in use by another camrec instance")
         self._camera_lock.write_text(f"pid={os.getpid()}\n")
 
-        handle = self.handle = ctl.driver(info.vendor).open(info.serial)
+        handle = self.handle = self.cam.session.driver().open(info.serial)
         violations = handle.lock_fixed()
         if violations:
             # v5.4: a recording with silently changing brightness is worse than none

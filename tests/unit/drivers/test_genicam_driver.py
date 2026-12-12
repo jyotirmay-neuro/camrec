@@ -124,7 +124,69 @@ def test_vendor_filter_and_producer_scope():
     assert allowed_producer("Basler", "flir") is False
     assert allowed_producer("Teledyne FLIR", "flir") is True
     assert allowed_producer("Teledyne DALSA", "flir") is False
+    assert allowed_producer("Basler", "basler") is True
+    assert allowed_producer("Spinnaker", "basler") is False
     assert GenTLDriver(harvester_factory=lambda: Harvester("Basler")).enumerate() == []
+
+
+def test_basler_gentl_route_selects_its_producer_and_camera(tmp_path):
+    from camrec.controller import Controller
+    from camrec.drivers import base as driver_base
+
+    basler = GenTLDriver(harvester_factory=lambda: Harvester("Basler"), vendor="basler")
+    flir = GenTLDriver(harvester_factory=lambda: Harvester("Teledyne FLIR"))
+    assert [d.vendor for d in basler.enumerate()] == ["basler"]
+    assert [d.vendor for d in flir.enumerate()] == ["flir"]
+    handle = basler.open("F1")
+    try:
+        assert handle.info.route == "gentl"
+    finally:
+        handle.close()
+    with pytest.raises(driver_base.DeviceNotFound):
+        flir.open("missing")
+
+    ctl = Controller(output_dir=tmp_path)
+    ctl._drivers["basler:gentl"] = basler
+    try:
+        session = ctl.open_session("basler", route="gentl")
+        cam = session.add_camera("F1", subject_id="subject1")
+        assert cam.info.route == "gentl"
+        assert session.driver() is basler
+    finally:
+        ctl.close()
+
+
+def test_basler_gentl_rejects_flir_producer(tmp_path):
+    wrong = tmp_path / "Spinnaker.cti"
+    wrong.touch()
+    with pytest.raises(base.DriverError, match="basler session requires"):
+        GenTLDriver(env={"CAMREC_GENTL_CTI": str(wrong)}, harvester_factory=Harvester,
+                    vendor="basler")
+
+
+def test_basler_gentl_profile_round_trip_and_vendor_validation():
+    from camrec.errors import ProfileError
+    from camrec.settings import profiles
+
+    data = {"session": {"vendor": "basler", "route": "gentl"}, "camera": []}
+    profile = profiles.parse_profile(data)
+    assert profile.session.route == "gentl"
+    assert 'route = "gentl"' in profiles.to_toml(profile)
+    with pytest.raises(ProfileError, match="session.route"):
+        profiles.parse_profile({"session": {"vendor": "flir", "route": "pylon"}})
+
+
+def test_doctor_basler_gentl_explains_missing_producer(monkeypatch, capsys):
+    from argparse import Namespace
+
+    from camrec.commands.doctor import run
+
+    monkeypatch.delenv("CAMREC_GENTL_CTI", raising=False)
+    monkeypatch.delenv("GENICAM_GENTL64_PATH", raising=False)
+    assert run(Namespace(target="basler-gentl")) == 2
+    out = capsys.readouterr()
+    assert "camrec[gentl]" in out.out
+    assert "Basler GenTL producer not found" in out.err
 
 
 def test_discovery_does_not_destroy_stream_and_buffer_is_returned():
@@ -195,18 +257,19 @@ def test_producer_timestamp_is_not_assumed_to_be_camera_time():
     handle.close()
 
 
-def test_gentl_route_reaches_verified_recording(tmp_path):
+@pytest.mark.parametrize("vendor,producer_vendor", [("flir", "Teledyne FLIR"), ("basler", "Basler")])
+def test_gentl_route_reaches_verified_recording(tmp_path, vendor, producer_vendor):
     from camrec.controller import Controller
 
-    driver = GenTLDriver(harvester_factory=lambda: Harvester(generated=True))
+    driver = GenTLDriver(harvester_factory=lambda: Harvester(producer_vendor, generated=True), vendor=vendor)
     ctl = Controller(output_dir=tmp_path / "out")
-    ctl._drivers["flir"] = driver
+    ctl._drivers["flir" if vendor == "flir" else "basler:gentl"] = driver
     try:
-        cam = ctl.open_session("flir").add_camera("F1", subject_id="subject1")
+        cam = ctl.open_session(vendor, route="gentl").add_camera("F1", subject_id="subject1")
         cam.configure(duration="00:00:01", codec="FFV1")
         cam.start()
         result = cam.wait_finished(timeout=120)
-        assert result.summary["camera"]["vendor"] == "flir"
+        assert result.summary["camera"]["vendor"] == vendor
         assert json.loads((result.path / "session.json").read_text())["camera"]["route"] == "gentl"
         assert result.summary["joined"]["verified"]
         assert result.summary["frames"]["recorded"] == 30

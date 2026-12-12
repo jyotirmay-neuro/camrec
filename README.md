@@ -24,6 +24,13 @@ or make its directory available through `GENICAM_GENTL64_PATH`. Run `camrec doct
 to check discovery. The driver uses Mono8 for this version; model-specific
 timing and electrical features require [hardware qualification](docs/HARDWARE_VALIDATION.md).
 
+Basler can also use its GenTL producer for a headless recording trial. Install
+`camrec[gentl]`, set `CAMREC_GENTL_CTI` to a
+**Basler** `.cti` file, and add `route = "gentl"` under `[session]` in the
+recording profile. The default Basler route remains pypylon. The GenTL route
+has passed simulated recording tests but still needs a physical Basler trial.
+Run `camrec doctor basler-gentl` to check producer discovery before recording.
+
 ## Install from source
 
 You need Git and Python 3.12. Connect your camera and install the
