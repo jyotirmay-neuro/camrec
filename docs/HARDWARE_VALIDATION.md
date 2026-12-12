@@ -24,8 +24,11 @@ capture important data.
 These trials need to be repeated on each recording computer and camera model
 before an unattended run.
 
-The current physical camera driver is for Basler cameras. FLIR hardware
-recording cannot be validated until a FLIR driver is available.
+The Basler pypylon and FLIR Spinnaker GenTL drivers are implemented. Neither
+has completed an on-device qualification for this version. For FLIR, include
+GenTL buffer release, reconnect during multi-camera recording, chunk timestamps,
+frame IDs, and the camera's transport counters in the trial. Unknown counters
+remain unreported; a verified video alone does not establish zero camera loss.
 
 ## Before using SyncLink
 

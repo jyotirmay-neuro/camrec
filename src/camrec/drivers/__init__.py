@@ -4,7 +4,7 @@
 
 - a fake rig (`CAMREC_FAKE_RIG`): the fake driver; with `CAMREC_FAKE_ROUTE=pylon` Basler cameras go through the
   real Basler driver over fakepylon instead (same fake devices, faults and control channel);
-- otherwise the Basler native driver (pypylon). Other hardware drivers are not available yet.
+- otherwise Basler uses pypylon and FLIR uses the Spinnaker GenTL producer through Harvesters.
 """
 
 from __future__ import annotations
@@ -31,5 +31,7 @@ def get_driver(vendor: str, env: Mapping[str, str] | None = None) -> CameraDrive
         from camrec.drivers.basler import BaslerDriver
         return BaslerDriver()
     if vendor == "flir":
-        raise NotImplementedError("FLIR camera recording is not available in camrec 0.1; no FLIR hardware driver is included")
+        from camrec.drivers.genicam import GenTLDriver
+
+        return GenTLDriver(env=env)
     raise NotImplementedError(f"no native camera driver is available for vendor {vendor!r}")

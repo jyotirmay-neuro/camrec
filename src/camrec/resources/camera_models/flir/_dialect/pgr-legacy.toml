@@ -1,0 +1,22 @@
+schema = "camdesc"
+schema_version = 1
+id = "flir/_dialect/pgr-legacy"
+revision = 1
+abstract = true
+inherits = "generic/_dialect/sfnc2"
+
+[meta]
+title = "Teledyne FLIR legacy Point Grey GenICam dialect"
+notes = "For legacy cameras using exposure and frame-rate Abs nodes; probe each camera before use."
+
+[identity]
+dialect = "flir.pgr_legacy"
+family = "gs3"
+
+[nodes]
+exposure_time = { candidates = ["ExposureTimeAbs", "ExposureTime"], kind = "float_us" }
+frame_rate = { candidates = ["AcquisitionFrameRateAbs", "AcquisitionFrameRate"], kind = "float_us" }
+
+[metadata]
+frame_id_source = "block_id"
+crc_kind = "none"

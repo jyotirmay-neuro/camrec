@@ -9,6 +9,27 @@ from camrec.testing import FakeCameraSpec, FakeRig
 from camrec.testing.sync_sim import SimulatedSyncDevice
 
 
+@pytest.mark.gui
+def test_flir_camera_is_visible_and_selectable(qtbot, tmp_path):
+    from camrec.ui.record_view import RecordView
+
+    rig = FakeRig(cameras=[FakeCameraSpec(serial="F1", vendor="flir", model="BFS-U3-16S2M",
+                                          width=64, height=48, fps=30, pixel_format="Mono8", tick_hz=1e9)],
+                  workdir=tmp_path / "rig")
+    ctl = Controller(output_dir=tmp_path / "out", env=rig.env)
+    try:
+        view = RecordView(ctl)
+        qtbot.addWidget(view)
+        assert view.session.vendor == "flir"
+        assert [tile.info.serial for tile in view.tiles] == ["F1"]
+        view.vendor_selector.setCurrentIndex(view.vendor_selector.findData("basler"))
+        assert view.tiles == []
+        view.vendor_selector.setCurrentIndex(view.vendor_selector.findData("flir"))
+        assert [tile.info.serial for tile in view.tiles] == ["F1"]
+    finally:
+        ctl.close()
+
+
 @pytest.fixture
 def view(qtbot, tmp_path):
     from camrec.ui.app import create_main_window

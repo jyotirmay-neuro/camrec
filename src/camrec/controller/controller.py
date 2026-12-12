@@ -38,7 +38,7 @@ def default_output_dir() -> Path:
     return Path(platformdirs.user_videos_dir()) / "camrec"
 
 
-NATIVE_VENDORS = ("basler",)
+NATIVE_VENDORS = ("basler", "flir")
 
 
 def enumerate_devices(env: Mapping[str, str], driver=None) -> list[base.DeviceInfo]:
@@ -189,6 +189,10 @@ class Controller:
             while enc.pending() and time.monotonic() < deadline:
                 time.sleep(0.2)
             enc.shutdown(kill=True)
+        for drv in self._drivers.values():
+            close = getattr(drv, "close", None)
+            if close is not None:
+                close()
 
     def __enter__(self) -> Controller:
         return self

@@ -1,0 +1,46 @@
+schema = "camdesc"
+schema_version = 1
+id = "flir/_dialect/sfnc2-usb"
+revision = 1
+abstract = true
+inherits = "generic/_dialect/sfnc2"
+
+[meta]
+title = "Teledyne FLIR USB3 Vision SFNC dialect"
+notes = "GenTL features are read from the connected camera. Line electrical limits require model-specific verification."
+
+[identity]
+dialect = "flir.sfnc2"
+family = "bfs"
+
+[metadata]
+frame_id_source = "chunk_frame_id"
+frame_id_counts_internal_drops = "unknown"
+crc_kind = "none"
+
+[metadata.chunks]
+timestamp = { selector = "Timestamp", data_node = "ChunkTimestamp" }
+frame_id = { selector = "FrameID", data_node = "ChunkFrameID" }
+exposure_time = { selector = "ExposureTime", data_node = "ChunkExposureTime" }
+gain = { selector = "Gain", data_node = "ChunkGain" }
+line_status = { selector = "LineStatusAll", data_node = "ChunkLineStatusAll" }
+
+[nodes]
+exposure_time = { candidates = ["ExposureTime", "ExposureTimeAbs"], kind = "float_us" }
+gain = { candidates = ["Gain"], kind = "float_db" }
+frame_rate = { candidates = ["AcquisitionFrameRate", "AcquisitionFrameRateAbs"], kind = "float_us" }
+resulting_frame_rate = { candidates = ["AcquisitionResultingFrameRate", "ResultingFrameRate"], kind = "float_us" }
+
+[processing]
+autos_off = [
+    { node = "ExposureAuto", off_value = "Off" },
+    { node = "GainAuto", off_value = "Off" },
+]
+neutral = [
+    { node = "GammaEnable", value = false },
+    { node = "LUTEnable", value = false },
+    { node = "SharpnessEnable", value = false },
+]
+
+[transport]
+buffers = { min_count = 8, max_count = 600, target_bytes = 268435456, handling_mode = "OldestFirst" }

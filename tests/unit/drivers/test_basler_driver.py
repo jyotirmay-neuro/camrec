@@ -47,7 +47,7 @@ def test_driver_selection(tmp_path):
     assert isinstance(get_driver("basler", rig.env), FakeDriver)
     assert isinstance(get_driver("basler", {**rig.env, FAKE_ROUTE_VAR: "pylon"}), BaslerDriver)
     assert isinstance(get_driver("flir", {**rig.env, FAKE_ROUTE_VAR: "pylon"}), FakeDriver)
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(base.DriverError, match="Spinnaker GenTL"):
         get_driver("flir", {})
 
 

@@ -17,11 +17,30 @@ def run(args) -> int:
         print("to its path, or check the binary with codesign. Then rerun self-check.")
         print("macOS cannot hold shutdown; keep the lid open and inspect the service statuses.")
         print("See docs/INSTALL_MACOS.md. No Mac recording or eight-hour soak has been verified.")
+        print("For FLIR, install camrec[flir] and the Spinnaker GenTL producer, then run camrec doctor flir.")
         return 0
     if args.target == "flir":
-        print("camrec 0.1 cannot record from FLIR cameras: no FLIR/Spinnaker hardware driver is included.",
-              file=sys.stderr)
-        return 2
+        import os
+
+        from camrec.drivers.genicam import GenTLDriver, _cti_paths
+
+        print("FLIR setup: use Python 3.12, install camrec[flir], then install the Teledyne FLIR Spinnaker SDK.")
+        paths = _cti_paths(os.environ)
+        if not paths:
+            print("Spinnaker GenTL producer not found. Set CAMREC_GENTL_CTI to its .cti file path.", file=sys.stderr)
+            return 2
+        print("GenTL producers: " + ", ".join(map(str, paths)))
+        try:
+            cameras = GenTLDriver().enumerate()
+        except Exception as exc:  # noqa: BLE001 - report SDK/driver setup errors to the user
+            print(f"FLIR discovery failed: {exc}", file=sys.stderr)
+            return 2
+        if not cameras:
+            print("No FLIR camera found. Check SpinView and the camera connection.", file=sys.stderr)
+            return 1
+        for camera in cameras:
+            print(f"Found {camera.model} serial {camera.serial} ({camera.interface})")
+        return 0
     if args.target != "linux":
         print(f"camrec doctor {args.target}: no automated setup; run camrec self-check", file=sys.stderr)
         return 2

@@ -49,9 +49,9 @@ jobs:
           uv venv --seed --python ${{ matrix.python }} .venv
           if [ "$RUNNER_OS" = "Windows" ]; then echo "PY=.venv/Scripts/python.exe" >> "$GITHUB_ENV"; else echo "PY=.venv/bin/python" >> "$GITHUB_ENV"; fi
 
-      - name: Install camrec (editable) with dev, gui and basler extras
+      - name: Install camrec (editable) with dev, GUI and camera extras
         shell: bash
-        run: uv pip install --python "$PY" -e ".[dev,gui,basler]"
+        run: uv pip install --python "$PY" -e ".[dev,gui,basler,flir]"
 
       - name: Lint
         shell: bash

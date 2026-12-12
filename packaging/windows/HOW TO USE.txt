@@ -3,10 +3,19 @@ camrec 0.1 - Windows evaluation copy
 1. Keep this folder together. START camrec.bat opens the recorder.
 2. Before your first recording, run CHECK this PC.bat. It checks FFmpeg,
    connected cameras, available memory, disk space, and system services.
-3. A Basler camera needs pypylon installed in this copy of camrec. If uv is
-   available, open PowerShell in this folder and run:
+3. Install the driver for your camera. If uv is available, open PowerShell
+   in this folder. For Basler, run:
 
    uv pip install --python runtime\python.exe --target runtime\Lib\site-packages pypylon
+
+   For Teledyne FLIR, install the Spinnaker SDK on this PC, then run:
+
+   uv pip install --python runtime\python.exe --target runtime\Lib\site-packages harvesters
+
+   Set CAMREC_GENTL_CTI to the full path of Spinnaker_GenTL.cti (or the
+   corresponding FLIR_GenTL*.cti supplied with your SDK). Run
+   runtime\python.exe -m camrec doctor flir to check camera discovery.
+   The camera SDK and GenTL producer are not included in this copy.
 
    The recording PC must also have an FFmpeg executable. Put it on PATH or
    set IMAGEIO_FFMPEG_EXE to its full path.

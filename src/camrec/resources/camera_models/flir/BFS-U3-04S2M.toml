@@ -1,0 +1,39 @@
+schema = "camdesc"
+schema_version = 1
+id = "flir/BFS-U3-04S2M"
+revision = 1
+inherits = "flir/_dialect/sfnc2-usb"
+
+[meta]
+title = "Teledyne FLIR Blackfly S BFS-U3-04S2M"
+notes = "Mono8 recording preset. Timing, line ratings, and transport loss counters await camera qualification."
+datasheet_urls = ["https://softwareservices.flir.com/BFS-U3-04S2/latest/Model/spec.html"]
+
+[match]
+vendor = "flir"
+model = "BFS-U3-04S2M"
+interfaces = ["usb3"]
+routes = ["gentl"]
+
+[identity]
+family = "bfs"
+dialect = "flir.sfnc2"
+scan_type = "areascan"
+color = "mono"
+shutter = "global"
+
+[sensor]
+width_px = 720
+height_px = 540
+
+[controls]
+exposure = { min_us = 4.0, max_us = 30000000.0 }
+gain = { kind = "db", min = 0.0, max = 47.9943 }
+frame_rate = { present = true, enable_type = "bool", max_full_mono8 = 522.0 }
+
+[verify]
+bench = [{ id = "flir_physical_record", question = "Does this camera record and recover at target throughput?", status = "pending", test = "R1-R8" }]
+
+[provenance]
+"sensor" = { src = "datasheet", ref = "https://softwareservices.flir.com/BFS-U3-04S2/latest/Model/spec.html" }
+"controls" = { src = "datasheet", ref = "https://softwareservices.flir.com/BFS-U3-04S2/latest/Model/spec.html" }

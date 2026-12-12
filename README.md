@@ -1,6 +1,6 @@
 # camrec
 
-camrec currently has a Basler camera driver for recording behaviour video. It writes
+camrec records behaviour video from Basler and Teledyne FLIR cameras. It writes
 frames to temporary RAW files first, checks the encoded video before clearing
 those files, and records frame losses and timing information alongside the
 video. You can use the desktop interface or run a saved recording profile from
@@ -16,14 +16,17 @@ your setup before using camrec for an experiment.
 | Camera | Version 0.1 status |
 | --- | --- |
 | Basler | Native `pypylon` driver included; physical camera validation is still pending. |
-| Teledyne FLIR | No hardware driver yet. FLIR devices in the test suite are simulated and cannot be used to record from a real FLIR camera. |
+| Teledyne FLIR USB3/GigE with Mono8 | GenTL driver included. Install the Spinnaker SDK and `camrec[flir]`; physical camera validation is pending. |
 
-FLIR support is planned for a later development phase. Adding a FLIR model to
-the camera-model library does not add the driver needed to open that camera.
+FLIR needs the [Spinnaker GenTL producer](https://softwareservices.flir.com/Spinnaker/4.4/guides/genicam-gentl.html)
+from Teledyne's SDK. Set `CAMREC_GENTL_CTI` to the full path of its `.cti` file,
+or make its directory available through `GENICAM_GENTL64_PATH`. Run `camrec doctor flir`
+to check discovery. The driver uses Mono8 for this version; model-specific
+timing and electrical features require [hardware qualification](docs/HARDWARE_VALIDATION.md).
 
 ## Install from source
 
-You need Git and Python 3.12. Connect your Basler camera and install the
+You need Git and Python 3.12. Connect your camera and install the
 packages for your operating system from a terminal in the cloned repository.
 
 **Windows (PowerShell)**
@@ -37,6 +40,10 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\camrec-gui.exe
 ```
 
+For a FLIR camera, install `".[flir,gui]"` in place of `".[basler,gui]"`,
+install the Spinnaker SDK, set `CAMREC_GENTL_CTI`, and run
+`.\.venv\Scripts\camrec.exe doctor flir` before `self-check`.
+
 **Linux**
 
 ```bash
@@ -47,6 +54,9 @@ python3.12 -m venv .venv
 .venv/bin/camrec self-check
 .venv/bin/camrec-gui
 ```
+
+For a FLIR camera on Linux, use `'.[flir,gui,linux]'` and install the matching
+Spinnaker SDK and GenTL producer. Set `CAMREC_GENTL_CTI` before starting camrec.
 
 For Apple Silicon Macs, use the separate [macOS installation guide](docs/INSTALL_MACOS.md).
 The macOS route has not yet been tested on a Mac. If `self-check` cannot see
@@ -74,7 +84,11 @@ codec = "FFV1"
 serial = "YOUR_CAMERA_SERIAL"
 subject_id = "subject-01"
 duration = "00:05:00"
+fps = 30
 ```
+
+Use `vendor = "flir"` for a Teledyne FLIR camera. A session contains cameras
+from one vendor; choose the vendor in the desktop app before recording.
 
 Then run the appropriate executable for your operating system:
 

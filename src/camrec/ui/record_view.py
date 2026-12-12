@@ -254,7 +254,10 @@ class RecordView(QWidget):
         super().__init__(parent)
         self.setObjectName("recordView")
         self.controller = controller
-        self.session = controller.open_session(vendor="basler")
+        self._devices = controller.enumerate()
+        vendors = {info.vendor for info in self._devices if info.vendor in ("basler", "flir")}
+        initial_vendor = "basler" if "basler" in vendors or not vendors else "flir"
+        self.session = controller.open_session(vendor=initial_vendor)
         layout = QVBoxLayout(self)
         self.tiles = []
         self.popouts = {}
@@ -263,6 +266,11 @@ class RecordView(QWidget):
         self._group_error = None
         self._group_done = threading.Event()
         controls = QHBoxLayout()
+        self.vendor_selector = QComboBox(self)
+        self.vendor_selector.setObjectName("vendorSelector")
+        self.vendor_selector.addItem("Basler", "basler")
+        self.vendor_selector.addItem("Teledyne FLIR", "flir")
+        self.vendor_selector.setCurrentIndex(self.vendor_selector.findData(initial_vendor))
         self.profile_name = QLabel("Profile: custom", self)
         self.profile_name.setObjectName("recordProfile")
         self.profile_selector = QComboBox(self)
@@ -277,7 +285,7 @@ class RecordView(QWidget):
         self.record_all.setObjectName("recordAllButton")
         self.stop_all = QPushButton("Stop all", self)
         self.stop_all.setObjectName("stopAllButton")
-        for widget in (self.profile_name, self.profile_selector, self.load_profile_button, self.save_profile_button,
+        for widget in (self.vendor_selector, self.profile_name, self.profile_selector, self.load_profile_button, self.save_profile_button,
                        self.record_all, self.stop_all):
             controls.addWidget(widget)
         layout.addLayout(controls)
@@ -312,24 +320,57 @@ class RecordView(QWidget):
         layout.addWidget(self.group_status)
         self.group_start.clicked.connect(self._start_group)
         self.group_stop.clicked.connect(self._stop_group)
+        self.vendor_selector.currentIndexChanged.connect(self._switch_vendor)
         self.load_profile_button.clicked.connect(self._choose_profile)
         self.profile_selector.currentIndexChanged.connect(self._select_profile)
         self.save_profile_button.clicked.connect(self._save_profile)
         self.record_all.clicked.connect(self._record_all)
         self.stop_all.clicked.connect(self._stop_all)
-        for info in controller.enumerate():
-            if info.vendor != "basler":
-                continue
-            tile = CameraTile(self.session, info)
-            tile.popout.clicked.connect(lambda _checked=False, t=tile: self._pop_out(t))
-            self.tiles.append(tile)
-            layout.addWidget(tile)
-        if not self.tiles:
-            layout.addWidget(QLabel("No Basler camera found. Connect a camera, then restart camrec."))
+        self.tiles_layout = QVBoxLayout()
+        layout.addLayout(self.tiles_layout)
+        self._populate_tiles()
         layout.addStretch()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
         self.timer.start(200)
+
+    def _populate_tiles(self):
+        while self.tiles_layout.count():
+            item = self.tiles_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                if isinstance(widget, CameraTile):
+                    widget.stop_preview()
+                widget.deleteLater()
+        self.tiles = []
+        for info in self._devices:
+            if info.vendor == self.session.vendor:
+                tile = CameraTile(self.session, info)
+                tile.popout.clicked.connect(lambda _checked=False, t=tile: self._pop_out(t))
+                self.tiles.append(tile)
+                self.tiles_layout.addWidget(tile)
+        if not self.tiles:
+            self.tiles_layout.addWidget(QLabel(f"No {self.session.vendor.title()} camera found. "
+                                               "Connect a camera, then restart camrec."))
+
+    def _switch_vendor(self, index):
+        vendor = self.vendor_selector.itemData(index)
+        if not vendor or vendor == self.session.vendor:
+            return
+        if self.session.cameras or self.session.folder is not None:
+            self.vendor_selector.blockSignals(True)
+            self.vendor_selector.setCurrentIndex(self.vendor_selector.findData(self.session.vendor))
+            self.vendor_selector.blockSignals(False)
+            self.profile_name.setText("Camera vendor is locked after recording starts")
+            return
+        self.session = self.controller.open_session(vendor=vendor)
+        self._profile_serials = None
+        self._group = None
+        for dialog in list(self.popouts.values()):
+            dialog.close()
+        self.popouts.clear()
+        self._populate_tiles()
+        self.session_folder.setText(f"Session folder: {self.controller.output_dir / self.session.name}")
 
     def refresh(self):
         for tile in self.tiles:
@@ -486,7 +527,10 @@ class RecordView(QWidget):
             if len(profile.groups) > 1:
                 raise ValueError("the GUI supports one sync group per session")
             if profile.session.vendor != self.session.vendor:
-                raise ValueError(f"profile vendor {profile.session.vendor} differs from this session")
+                index = self.vendor_selector.findData(profile.session.vendor)
+                if index < 0:
+                    raise ValueError(f"profile vendor {profile.session.vendor} is unsupported")
+                self.vendor_selector.setCurrentIndex(index)
             known = {tile.info.serial: tile for tile in self.tiles}
             missing = [camera.serial for camera in profile.cameras if camera.serial not in known]
             if missing:

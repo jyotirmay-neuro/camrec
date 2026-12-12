@@ -20,7 +20,14 @@ python3.12 -m venv .venv
 .venv/bin/camrec-gui
 ```
 
-The `basler` extra installs the Python camera driver; the `gui` extra
+For a FLIR camera, use `'.[flir,gui]'` and install a compatible Teledyne
+Spinnaker SDK with its GenTL producer. Set `CAMREC_GENTL_CTI` to the producer's
+`.cti` path and run `.venv/bin/camrec doctor flir`. Teledyne lists Apple Silicon
+and macOS 14 or newer for current Spinnaker releases; choose the SDK build for
+your Mac. See [Spinnaker requirements](https://softwareservices.flir.com/spinnaker/4.4/guides/maintenance.html)
+and [GenTL setup](https://softwareservices.flir.com/Spinnaker/4.4/guides/genicam-gentl.html).
+
+The `basler` extra installs the Basler Python camera driver; the `gui` extra
 installs the desktop interface. The command installs camrec from the checkout,
 so after `git pull`, run the `pip install '.[basler,gui]'` command again.
 

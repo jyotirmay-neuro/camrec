@@ -54,9 +54,14 @@ def excluded_reason(info: base.DeviceInfo) -> str:
 
 class Session:
     def __init__(self, controller: Controller, vendor: str, name: str | None = None, codec: str | None = None,
-                 encoder: str | None = None, chunk_minutes: float | None = None, ram_buffer_bytes: int = 0):
+                 encoder: str | None = None, chunk_minutes: float | None = None, ram_buffer_bytes: int = 0,
+                 route: str | None = None):
         self.controller = controller
         self.vendor = vendor.lower()
+        expected_route = {"basler": "pylon", "flir": "gentl"}.get(self.vendor)
+        if route is not None and route != expected_route:
+            raise ValueError(f"{self.vendor} camera route {route!r} is unavailable")
+        self.route = route or expected_route
         self.name = sanitize_name(name or f"session_{datetime.now().strftime('%Y%m%d_%H%M%S')}")
         self.codec = codec or schema.get("codec").default
         self.encoder = encoder or schema.get("encoder").default
