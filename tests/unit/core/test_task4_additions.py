@@ -70,7 +70,7 @@ def test_fps_mode_args_by_version(vt, expected):
 
 def test_detect_returns_version_tuple():
     info = ffmpeg.detect()
-    assert info.ffmpeg and info.version_tuple and info.version_tuple[0] == 7, "Phase 1 pins ffmpeg 7.1"
+    assert info.ffmpeg and info.version_tuple and info.version_tuple[0] == 9, "Phase 2 qualifies ffmpeg 9 joins"
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="executable bits are a POSIX concept")

@@ -5,6 +5,8 @@ Extracted verbatim from v5.4 (camrec.testing.legacy.v54) in Phase 1 Task 4."""
 from __future__ import annotations
 
 import subprocess
+import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 from camrec.core.config import (
@@ -22,7 +24,7 @@ from camrec.core.config import (
     PRESET_SPEED_MARGIN,
     is_gpu_encoder,
 )
-from camrec.core.ffmpeg import fps_mode_args, version_tuple_of
+from camrec.core.ffmpeg import detect, fps_mode_args, version_tuple_of
 from camrec.core.speed import _synthetic_raw, encoder_fps_estimate
 from camrec.core.verify import frame_quality
 from camrec.platform.compat import BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW, IS_WINDOWS
@@ -103,7 +105,50 @@ def gpu_args(encoder: str, variant: str, q: float) -> list[str]:
         if encoder == "h264_amf":
             a += ["-qp_b", str(qi + 4), "-bf", "2" if hq else "0"]
         return a
+    if encoder.endswith("_vaapi"):
+        return ["-vf", "scale=in_range=pc:out_range=pc,format=nv12,hwupload", "-color_range", "pc",
+                "-c:v", encoder, "-rc_mode", "CQP", "-global_quality", f"{q:g}",
+                "-g", str(GOP_FRAMES), "-bf", "2" if hq else "0"]
+    if encoder.endswith("_videotoolbox"):
+        return ["-vf", "scale=in_range=pc:out_range=pc,format=nv12", "-color_range", "pc",
+                "-c:v", encoder, "-q:v", f"{q:g}", "-g", str(GOP_FRAMES),
+                "-bf", "2" if hq else "0"]
     raise ValueError(f"not a GPU encoder: {encoder}")
+
+
+def gpu_input_args(encoder: str) -> list[str]:
+    """Initialize a VAAPI upload device before the input is opened."""
+    return ["-init_hw_device", "vaapi=camrec", "-filter_hw_device", "camrec"] if encoder.endswith("_vaapi") else []
+
+
+def registered() -> tuple[str, ...]:
+    return tuple(name for variants in GPU_ENCODERS.values() for _vendor, name in variants)
+
+
+@dataclass(frozen=True)
+class ProbeResult:
+    state: str
+    reason: str
+
+
+def probe(encoder: str) -> ProbeResult:
+    if encoder not in registered():
+        raise ValueError(f"unknown hardware encoder {encoder}")
+    if encoder.endswith("_vaapi") and not sys.platform.startswith("linux"):
+        return ProbeResult("absent", "VAAPI needs Linux and an accessible render device")
+    if encoder.endswith("_videotoolbox") and sys.platform != "darwin":
+        return ProbeResult("absent", "VideoToolbox needs macOS")
+    ffmpeg = detect().ffmpeg
+    if not ffmpeg:
+        return ProbeResult("absent", "ffmpeg is unavailable")
+    cp = subprocess.run([ffmpeg, "-hide_banner", "-encoders"], capture_output=True, text=True, timeout=10)
+    if not any(line.split()[1:2] == [encoder] for line in cp.stdout.splitlines()):
+        return ProbeResult("absent", f"{encoder} is not in this ffmpeg build")
+    codec = "H265" if encoder.startswith("hevc_") else "H264"
+    result = probe_gpu_encoders(ffmpeg, codecs=(codec,), only=encoder)
+    if result.get(codec):
+        return ProbeResult("verified", "test encode and every-frame decode check passed")
+    return ProbeResult("failed", "; ".join(result["_notes"][-2:]) or "test encode failed")
 
 
 def encoder_args(codec: str, preset: str, crf, width: int, height: int, encoder: str = "") -> list[str]:
@@ -124,7 +169,7 @@ def encoder_label(codec: str, encoder: str, preset: str, crf) -> str:
 
 
 def probe_gpu_encoders(ffmpeg: str, codecs=("H265", "H264"), w: int = 640, h: int = 480,
-                       n: int = 45) -> dict:
+                       n: int = 45, only: str | None = None) -> dict:
     """GPU availability check. For each codec, the first GPU encoder (and
     variant) that opens on this PC AND decodes back to n frames that pass
     the same per-frame check as a real chunk. Returns
@@ -140,12 +185,19 @@ def probe_gpu_encoders(ffmpeg: str, codecs=("H265", "H264"), w: int = 640, h: in
         for codec in codecs:
             out[codec] = None
             for vendor, enc in GPU_ENCODERS.get(codec, ()):
+                if only is not None and enc != only:
+                    continue
+                if enc.endswith("_vaapi") and not sys.platform.startswith("linux"):
+                    continue
+                if enc.endswith("_videotoolbox") and sys.platform != "darwin":
+                    continue
                 for variant in GPU_VARIANTS:
                     q = GPU_QUALITY[enc]
                     try:
                         vid.unlink(missing_ok=True)
                         cp = subprocess.run(
                             [ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
+                             *gpu_input_args(enc),
                              "-f", "rawvideo", "-pix_fmt", "gray", "-video_size", f"{w}x{h}", "-framerate", "30",
                              "-i", str(raw), *fps_mode_args(version_tuple_of(ffmpeg)), *gpu_args(enc, variant, q),
                              "-f", "matroska", str(vid)],

@@ -27,7 +27,7 @@ from camrec.core.encode_service import ChunkEncoder, job_key
 from camrec.core.frames import EventItem
 from camrec.core.log import log
 from camrec.core.raw_writer import event_record
-from camrec.core.util import read_json, utc_iso_ns
+from camrec.core.util import atomic_write_json, read_json, utc_iso_ns
 
 EventSink = Callable[[EventItem], bool]
 _append_lock = threading.Lock()
@@ -57,18 +57,22 @@ class EncodeService(ChunkEncoder):
         # set before the base class starts its worker thread
         self._sinks: dict[str, EventSink] = {}
         self._gpu_faults: dict[str, int] = {}       # recording root -> chunk index the fake GPU fails on
+        self._version_faults: dict[str, int] = {}   # fake rig: chunk index with a simulated FFmpeg build change
         self._sinks_lock = threading.Lock()
         super().__init__(tools, pause_fn=pause_fn, post_event=post_event, ask_mixed=ask_mixed,
                          mixed_policy=mixed_policy, ask_mixed_nowait=ask_mixed_nowait)
 
     # -- events
-    def attach(self, root: Path, sink: EventSink, gpu_fail_on_chunk: int | None = None) -> None:
+    def attach(self, root: Path, sink: EventSink, gpu_fail_on_chunk: int | None = None,
+               ffmpeg_version_change_on_chunk: int | None = None) -> None:
         """Route this recording's encoder events through `sink` (the live writer) while it accepts them.
         `gpu_fail_on_chunk` (fake rigs only): the fake GPU encoder fails on that chunk index."""
         with self._sinks_lock:
             self._sinks[job_key(root)] = sink
             if gpu_fail_on_chunk is not None:
                 self._gpu_faults[job_key(root)] = int(gpu_fail_on_chunk)
+            if ffmpeg_version_change_on_chunk is not None:
+                self._version_faults[job_key(root)] = int(ffmpeg_version_change_on_chunk)
 
     def detach(self, root: Path) -> None:
         with self._sinks_lock:
@@ -100,6 +104,15 @@ class EncodeService(ChunkEncoder):
             if fail is not None and m and int(m.group(1)) == fail:
                 raise RuntimeError(f"fake GPU encoder failed on {job.stem} (rig fault gpu_fail_on_chunk={fail})")
         super()._process(job)
+        with self._sinks_lock:
+            changed_at = self._version_faults.get(job_key(job.final_dir))
+        m = re.search(r"(\d+)$", job.stem)
+        if changed_at is not None and m and int(m.group(1)) >= changed_at:
+            info_path = job.final_dir / f"{job.stem}_info.json"
+            info = read_json(info_path)
+            if info:
+                info["verification"]["ffmpeg"] = self.version_line + " (simulated build change)"
+                atomic_write_json(info_path, info)
         self.emit(job.final_dir, "chunk_verified", job.stem)
 
     def _join(self, root):

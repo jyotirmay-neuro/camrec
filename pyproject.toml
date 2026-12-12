@@ -23,7 +23,7 @@ dependencies = [
     "opencv-python-headless>=4.11,<5; sys_platform == 'darwin'",
     "opencv-python-headless>=4.11,<6; sys_platform != 'darwin'",
     "pillow>=10",
-    "imageio-ffmpeg>=0.6,<0.7",   # ffmpeg 7.1, as qualified for v5.4; the 9.x bump is Phase 2 Task 4
+    "imageio-ffmpeg>=0.8.2,<0.9",   # FFmpeg 9; packet-timebase joins are checked on every recording
     "platformdirs>=4",
     "psutil>=5.9",
     "tomlkit>=0.12",

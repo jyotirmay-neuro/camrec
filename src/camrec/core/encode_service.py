@@ -39,7 +39,7 @@ from camrec.core.config import (
     STAGING_DIRNAME,
     is_gpu_encoder,
 )
-from camrec.core.encoders import choose_preset, encoder_args, encoder_label
+from camrec.core.encoders import choose_preset, encoder_args, encoder_label, gpu_input_args
 from camrec.core.frames import EncStats, est_ratio
 from camrec.core.jobs import ChunkJob, JoinJob
 from camrec.core.log import RL, log
@@ -100,6 +100,7 @@ class ChunkEncoder:
         self.version_line = tools.get("ffmpeg_version") or ""
         self._timing_table = None      # frame-timing columns, held only across one join
         vt = tools.get("version_tuple")
+        self.version_tuple = vt
         self.fps_mode_args = (["-vsync", "passthrough"] if (vt and vt < (5, 1))
                               else ["-fps_mode", "passthrough"])
         # All cores: ffmpeg runs below normal priority, so the recorder's own
@@ -481,6 +482,7 @@ class ChunkEncoder:
             t0 = time.monotonic()
             cmd = [
                 self.ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
+                *gpu_input_args(job.encoder),
                 "-f", "rawvideo", "-pix_fmt", pixel_spec(job.pixel_format).ffmpeg_pix_fmt,
                 "-video_size", f"{job.width}x{job.height}",
                 "-framerate", f"{job.fps:.6f}",
@@ -808,7 +810,14 @@ class ChunkEncoder:
             log.warning(f"Join {root.name}: NOT joined: chunks differ in frame size or codec. The chunks are kept.")
             return
         # plan §7.2: the "same encoder" key includes the ffmpeg version
-        encs = {(c.get("encoder"), c.get("preset"), c.get("crf"), c.get("ffmpeg")) for _, c, _ in chunks}
+        # FFmpeg build identity lives in the verification section of each
+        # chunk info file, alongside the exact encoder arguments. A version
+        # change can alter the bitstream even if codec/preset/CRF agree.
+        encs = set()
+        for stem, c, _ in chunks:
+            info = read_json(root / f"{stem}_info.json") or {}
+            version = (info.get("verification") or {}).get("ffmpeg") or c.get("ffmpeg")
+            encs.add((c.get("encoder"), c.get("preset"), c.get("crf"), version))
         fallback = self._session_fallback(root)
         # camrec: an approved GPU->CPU fallback makes the recording mixed even when every chunk ended up on the
         # CPU (a fallback on the first chunk): it was not encoded with the encoder it was bound to.
@@ -913,11 +922,17 @@ class ChunkEncoder:
                     # packets arrive in decode order, so counting them would
                     # scramble the times. time_base makes the filter emit the
                     # new times in microseconds instead of the chunks' 1 ms.
+                    # FFmpeg 9's Matroska stream-copy path keeps the input
+                    # stream timebase. Assign packet values in those ticks;
+                    # asking setts for microseconds produces timestamps a
+                    # thousand times too large in that stream.
+                    native_packet_ticks = self.version_tuple and self.version_tuple >= (9, 0)
+                    output_tick = (tb_in / real_fps) if native_packet_ticks else real_tick
+                    prefix = "setts=" if native_packet_ticks else f"setts=time_base=1/{TIMEBASE_HZ}:"
                     cmd += ["-bsf:v",
-                            f"setts=time_base=1/{TIMEBASE_HZ}:"
-                            f"pts=round(round(PTS/{in_tick:.9f})*{real_tick:.9f}):"
-                            f"dts=round(round(DTS/{in_tick:.9f})*{real_tick:.9f}):"
-                            f"duration=round({real_tick:.9f})"]
+                            f"{prefix}pts=round(round(PTS/{in_tick:.9f})*{output_tick:.9f}):"
+                            f"dts=round(round(DTS/{in_tick:.9f})*{output_tick:.9f}):"
+                            f"duration=round({output_tick:.9f})"]
                 elif real_tick is not None:
                     log.warning(f"Join {root.name}: the chunks report no timebase; the joined file keeps "
                                 f"the nominal {fps:g} fps instead of the measured "
@@ -942,7 +957,13 @@ class ChunkEncoder:
                     raise RuntimeError("joined file has no codec header")
                 # In the JOINED file's own timebase, whatever the muxer made of
                 # it (Matroska re-quantises to 1 ms; MP4 keeps the timescale).
-                self._check_pts(pts, exact_tick=(tb_out / real_fps) if (real_fps and tb_out) else None)
+                # Matroska quantizes lossy video packet times to milliseconds.
+                # Check within that container precision, still rejecting a
+                # missing, duplicate or out-of-grid frame.
+                tick_tolerance = (max(1.0, tb_out / 1000.0) if self.version_tuple and self.version_tuple >= (9, 0)
+                                  and codec != "FFV1" else 1.0)
+                self._check_pts(pts, exact_tick=(tb_out / real_fps) if (real_fps and tb_out) else None,
+                                tolerance=tick_tolerance)
                 method = ("stream copy (no re-encode) of the verified chunks; every packet hash of the "
                           "joined file equals the chunks' packet hashes in order; identical codec headers; "
                           "one evenly spaced presentation time per frame"
@@ -1141,7 +1162,7 @@ class ChunkEncoder:
             start += n
         return segs
 
-    def _check_pts(self, pts: list[int], exact_tick: float | None):
+    def _check_pts(self, pts: list[int], exact_tick: float | None, tolerance: float = 1.0):
         sp = sorted(pts)
         if len(set(sp)) != len(sp):
             raise RuntimeError("joined file has frames with the same presentation time")
@@ -1149,7 +1170,7 @@ class ChunkEncoder:
             return
         d = np.diff(np.asarray(sp, dtype=np.int64))
         if exact_tick is not None:
-            if np.abs(d - exact_tick).max() > 1.0:
+            if np.abs(d - exact_tick).max() > tolerance:
                 raise RuntimeError(f"joined file frame times are not on the 1/fps grid "
                                    f"(steps {d.min()}..{d.max()}, expected {exact_tick:g})")
             return

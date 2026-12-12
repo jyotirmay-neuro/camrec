@@ -19,6 +19,7 @@ import argparse
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -109,6 +110,31 @@ def route_v54_through_core(v54) -> int:
     return count
 
 
+def adapt_reference_ffmpeg9(encoder) -> None:
+    """Keep the byte-pinned v5.4 source runnable against FFmpeg 9 in tests.
+
+    Its join command expresses timestamps in microseconds. FFmpeg 9 retains
+    the input Matroska packet timebase for stream copy, so the test runner
+    translates that one command to millisecond packet ticks before execution.
+    """
+    if getattr(encoder, "version_line", "").find("version 9.") < 0:
+        return
+    original = encoder._run_to_end
+
+    def run(cmd, *args, **kwargs):
+        rewritten = list(cmd)
+        for i, arg in enumerate(rewritten):
+            if not isinstance(arg, str) or not arg.startswith("setts=time_base=1/1000000:"):
+                continue
+            arg = arg.replace("setts=time_base=1/1000000:", "setts=", 1)
+            arg = re.sub(r"(\*|duration=round\()(\d+(?:\.\d+)?)",
+                         lambda m: m.group(1) + f"{float(m.group(2)) / 1000:.9f}", arg)
+            rewritten[i] = arg
+        return original(rewritten, *args, **kwargs)
+
+    encoder._run_to_end = run
+
+
 def _wait(predicate, timeout: float, what: str) -> None:
     deadline = time.monotonic() + timeout
     while not predicate():
@@ -143,6 +169,8 @@ def _child(args: argparse.Namespace) -> int:
     worker = v54.CameraWorker()
     encoder = v54.ChunkEncoder(tools, pause_fn=worker.encoder_should_pause, post_event=worker._post,
                                mixed_policy="keep")
+    if not args.core:
+        adapt_reference_ffmpeg9(encoder)
     encoder.threads = 1
     worker.encoder = encoder
     worker.serial = cam_spec.serial

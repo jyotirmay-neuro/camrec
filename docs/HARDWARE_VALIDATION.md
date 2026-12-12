@@ -33,6 +33,17 @@ For Basler GenTL, repeat the buffer release, reconnect, timestamp, frame ID,
 and counter checks with a Basler producer. Test the same serial through pypylon
 and GenTL separately; both routes must respect the same recording lock.
 
+For each planned pixel format, record a short FFV1 trial and confirm that
+`camrec check` reports a bit-exact video. Check Mono12p and Mono12Packed on
+the actual camera model, because their wire layouts differ. For H.264 or
+H.265 at more than 8 bits, inspect the recorded 8-bit conversion before
+using it for analysis.
+
+The FFmpeg 9 upgrade and VAAPI/VideoToolbox paths have passed software tests
+only. Before using a hardware encoder, run the encoder check on that computer
+and compare decoded trial footage with its RAW frames. Repeat the quality and
+join checks at the intended resolution, frame rate, and recording duration.
+
 ## Before using SyncLink
 
 The [AVR firmware source](../firmware/synclink-avr/README.md) is provided for

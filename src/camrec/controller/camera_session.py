@@ -541,7 +541,8 @@ class Recording:
         rs.writer = writer
         writer.start()
         encoder_service.attach(root, lambda ev, part=rs: self._offer_event_to(part, ev),
-                               gpu_fail_on_chunk=self._fake_gpu_fault())
+                               gpu_fail_on_chunk=self._fake_gpu_fault(),
+                               ffmpeg_version_change_on_chunk=self._fake_ffmpeg_fault())
         self._queue_event("recording_started",
                           f"{self.width}x{self.height} {self.pixel.name} @ {self.fps:g} fps, {cfg.codec} "
                           f"({self.encoder_binding['label']}), duration "
@@ -659,7 +660,8 @@ class Recording:
             writer.segment = segment
             new.writer = writer
             self.controller.encoder.attach(root, lambda ev, part=new: self._offer_event_to(part, ev),
-                                           gpu_fail_on_chunk=self._fake_gpu_fault())
+                                           gpu_fail_on_chunk=self._fake_gpu_fault(),
+                                           ffmpeg_version_change_on_chunk=self._fake_ffmpeg_fault())
             with self.record_lock:
                 if not old.accepting or self.stop_requested.is_set():
                     self.controller.encoder.detach(root)
@@ -1028,6 +1030,12 @@ class Recording:
         from camrec.testing.rig import FakeRig
         rig = FakeRig.from_env(self.env)
         return rig.fault(self.serial).gpu_fail_on_chunk if rig is not None else None
+
+    def _fake_ffmpeg_fault(self) -> int | None:
+        """Test rig only: simulate a changed FFmpeg build in later chunk metadata."""
+        from camrec.testing.rig import FakeRig
+        rig = FakeRig.from_env(self.env)
+        return rig.fault(self.serial).ffmpeg_version_change_on_chunk if rig is not None else None
 
     def _check_duration(self, ts: int | None, mono_ns: int) -> None:
         """Frame-exact stop: the frame whose camera time reaches start + duration is the last one (a frame

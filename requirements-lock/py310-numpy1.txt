@@ -18,7 +18,7 @@ genicam==1.6.0
     # via harvesters
 harvesters==1.4.3
     # via camrec
-imageio-ffmpeg==0.6.0
+imageio-ffmpeg==0.8.2
     # via camrec
 importlib-metadata==9.0.1 ; python_full_version < '3.10.2'
     # via build

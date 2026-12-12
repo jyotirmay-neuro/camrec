@@ -101,11 +101,14 @@ CODEC_BY_LABEL = {v["label"]: k for k, v in CODECS.items()}
 # B-frames / AQ) for older GPUs. Quality values below give about the same
 # file size as x265 CRF 20 (measured on noisy synthetic frames).
 GPU_ENCODERS = {
-    "H265": (("NVIDIA", "hevc_nvenc"), ("Intel", "hevc_qsv"), ("AMD", "hevc_amf")),
-    "H264": (("NVIDIA", "h264_nvenc"), ("Intel", "h264_qsv"), ("AMD", "h264_amf")),
+    "H265": (("NVIDIA", "hevc_nvenc"), ("Intel", "hevc_qsv"), ("AMD", "hevc_amf"),
+             ("VAAPI", "hevc_vaapi"), ("VideoToolbox", "hevc_videotoolbox")),
+    "H264": (("NVIDIA", "h264_nvenc"), ("Intel", "h264_qsv"), ("AMD", "h264_amf"),
+             ("VAAPI", "h264_vaapi"), ("VideoToolbox", "h264_videotoolbox")),
 }
 GPU_QUALITY = {"hevc_nvenc": 28, "h264_nvenc": 28, "hevc_qsv": 24, "h264_qsv": 24,
-               "hevc_amf": 22, "h264_amf": 22}
+               "hevc_amf": 22, "h264_amf": 22, "hevc_vaapi": 22, "h264_vaapi": 22,
+               "hevc_videotoolbox": 65, "h264_videotoolbox": 65}
 GPU_VARIANTS = ("hq", "safe")
 GPU_PROBE_TIMEOUT_S = 60
 MIXED_ASK_TIMEOUT_S = 180        # GPU failed while recording: unanswered -> CPU (protects the disk)
@@ -123,7 +126,8 @@ FAKE_GPU_ENCODER = "fakegpu"
 
 
 def is_gpu_encoder(enc: str | None) -> bool:
-    return bool(enc) and (enc == FAKE_GPU_ENCODER or enc.split("_")[-1] in ("nvenc", "qsv", "amf"))
+    return bool(enc) and (enc == FAKE_GPU_ENCODER or enc.split("_")[-1] in
+                          ("nvenc", "qsv", "amf", "vaapi", "videotoolbox"))
 VIDEO_CONTAINER = "mkv"
 JOIN_MARK = "join"               # session.json flag: only v5.3+ sessions are ever joined
 STAGING_DIRNAME = "raw_staging"
