@@ -32,6 +32,12 @@ runtime="$bundle/runtime/bin/python"
 "$runtime" -m pip install --upgrade pip
 "$runtime" -m pip install "$repo[gui,linux]"
 site="$("$runtime" -c 'import site; print(site.getsitepackages()[0])')"
+for notice in /usr/share/doc/python3.12/copyright /usr/share/doc/python3.12-minimal/copyright /usr/share/doc/libpython3.12-stdlib/copyright; do
+  if [[ -f "$notice" ]]; then cp "$notice" "$bundle/runtime/LICENSE.txt"; break; fi
+done
+if [[ ! -f "$bundle/runtime/LICENSE.txt" ]]; then
+  echo 'CPython distribution copyright notice is missing' >&2; exit 2
+fi
 rm -rf -- "$site/imageio_ffmpeg/binaries"
 if [[ -d "$site/pypylon" || -d "$site/PySpin" ]] || find "$bundle" -type f -name '*.cti' -print -quit | grep -q .; then
   echo 'Proprietary camera SDK or GenTL producer found in installer' >&2; exit 2
@@ -65,6 +71,7 @@ Description: Multi-camera video recorder for experiments
  Camera drivers and FFmpeg are installed separately on the recording PC.
 CONTROL
 if ((public)); then
+  "$runtime" "$repo/packaging/linux/prepare_evidence.py" "$bundle"
   "$runtime" "$repo/packaging/windows/check_distribution.py" "$bundle"
 fi
 mkdir -p "$(dirname "$out")"

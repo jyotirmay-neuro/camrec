@@ -71,6 +71,22 @@ def test_legacy_pinned_package_uses_notice_and_checked_metadata(tmp_path):
     assert not any("pyserial" in item for item in report["review_required"])
 
 
+def test_qt_wheel_without_license_file_gets_lgpl_notices(tmp_path):
+    site = tmp_path / "site"
+    wheel = site / "PySide6_Essentials-6.12.1.dist-info"
+    wheel.mkdir(parents=True)
+    (wheel / "METADATA").write_text(
+        "Metadata-Version: 2.4\nName: PySide6_Essentials\nVersion: 6.12.1\n"
+        "License-Expression: LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only\n",
+        encoding="utf-8")
+    out = tmp_path / "out"
+    report = _collector()(site, out)
+    row = report["packages"][0]
+    assert set(row["license_files"]) == {"LGPL-3.0.txt", "GPL-3.0.txt"}
+    assert (out / "PySide6_Essentials-6.12.1" / "LGPL-3.0.txt").is_file()
+    assert not any("PySide6_Essentials" in item for item in report["review_required"])
+
+
 def test_qt_lgpl_alternative_is_not_treated_as_gpl_only(tmp_path):
     script = Path(__file__).resolve().parents[2] / "packaging" / "windows" / "check_distribution.py"
     spec = importlib.util.spec_from_file_location("check_distribution", script)

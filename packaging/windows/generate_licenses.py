@@ -73,12 +73,21 @@ def collect(site: Path, destination: Path) -> dict:
                         break
         if (name.lower(), version) == ("pyserial", "3.5") and expression:
             source = Path(__file__).resolve().parents[1] / "licenses" / "pyserial-3.5-LICENSE.txt"
-            if source.is_file() and hashlib.sha256(source.read_bytes()).hexdigest() == PYSERIAL_NOTICE_SHA256:
+            canonical = source.read_bytes().replace(b"\r\n", b"\n") if source.is_file() else b""
+            if hashlib.sha256(canonical).hexdigest() == PYSERIAL_NOTICE_SHA256:
                 folder.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source, folder / "LICENSE.txt")
                 found.append("LICENSE.txt")
             else:
                 review.append("pyserial 3.5: pinned upstream licence notice is missing or changed")
+        if (name.lower().startswith(("pyside6", "shiboken6")) and version == "6.12.1"
+                and expression and "LGPL-3.0-only" in expression):
+            for notice in ("LGPL-3.0.txt", "GPL-3.0.txt"):
+                source = Path(__file__).resolve().parents[1] / "licenses" / notice
+                if source.is_file():
+                    folder.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(source, folder / notice)
+                    found.append(notice)
         if not expression:
             review.append(f"{name} {version}: licence expression is unverified")
         if not found:

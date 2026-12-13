@@ -22,6 +22,10 @@ on:
         description: Build and install-test the Ubuntu evaluation package
         type: boolean
         default: false
+      linux_public:
+        description: Build, verify and attach the approved Ubuntu v0.1 installer
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -32,7 +36,7 @@ concurrency:
 
 jobs:
   test:
-    if: github.event_name != 'workflow_dispatch' || (!inputs.phase2_py310 && !inputs.linux_installer)
+    if: github.event_name != 'workflow_dispatch' || (!inputs.phase2_py310 && !inputs.linux_installer && !inputs.linux_public)
     name: ${{ matrix.os }} / py${{ matrix.python }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -155,22 +159,38 @@ jobs:
         run: .venv/bin/python -m pytest tests/unit/testing/test_legacy_runner.py tests/unit/drivers/test_basler_driver.py -q
 
   linux-installer:
-    if: github.event_name == 'workflow_dispatch' && inputs.linux_installer
+    if: github.event_name == 'workflow_dispatch' && (inputs.linux_installer || inputs.linux_public)
     name: Ubuntu 24.04 installer check
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Install OS prerequisites
         run: |
           sudo apt-get update
           sudo apt-get install -y python3.12-venv libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 libglib2.0-0
       - name: Build and install package
+        env:
+          CAMREC_PUBLIC: ${{ inputs.linux_public }}
         run: |
-          bash packaging/linux/build_deb.sh --out dist/camrec_0.1_amd64.deb
+          if [[ "$CAMREC_PUBLIC" == true ]]; then
+            git diff --quiet v0.1 HEAD -- src pyproject.toml
+            bash packaging/linux/build_deb.sh --public --out dist/camrec_0.1_amd64.deb
+          else
+            bash packaging/linux/build_deb.sh --out dist/camrec_0.1_amd64.deb
+          fi
           sudo dpkg -i dist/camrec_0.1_amd64.deb
           camrec --version
           QT_QPA_PLATFORM=offscreen /opt/camrec/runtime/bin/python -c 'import camrec.ui.app'
           test -f /usr/share/doc/camrec/EXTERNAL_SOFTWARE.md
           /opt/camrec/runtime/bin/python -c 'import json; from pathlib import Path; p=Path("/opt/camrec/THIRD_PARTY_LICENSES/inventory.json"); d=json.loads(p.read_text()); print("packages:", [(r["name"], r["version"], r["license_expression"]) for r in d["packages"]]); print("review items:", d["review_required"])'
           sudo dpkg -r camrec
+      - name: Attach approved installer to v0.1
+        if: inputs.linux_public
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload v0.1 dist/camrec_0.1_amd64.deb --repo jyotirmay-neuro/camrec
