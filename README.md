@@ -15,15 +15,13 @@ your setup before using camrec for an experiment.
 
 **Choose the simplest available option for your computer:**
 
-1. **Windows installer or Linux installer:** download the installer from the
-   [v0.1 release](https://github.com/jyotirmay-neuro/camrec/releases/tag/v0.1)
-   when it is listed there, run it, then open camrec from the Start menu or
-   applications menu. The binary installers are still being prepared and are
-   not currently downloadable.
-2. **Windows portable copy:** when its ZIP appears on the release page, extract
-   the *whole* folder and run `CHECK this PC.bat`, then `START camrec.bat`.
-   It does not need a Python installation. The portable ZIP is not currently
-   downloadable.
+1. **Installer:** on Windows, download [Setup.exe](https://github.com/jyotirmay-neuro/camrec/releases/download/v0.1/camrec-0.1-setup.exe)
+   and open camrec from the Start menu. On Ubuntu 24.04 (amd64), download the
+   [`.deb` installer](https://github.com/jyotirmay-neuro/camrec/releases/download/v0.1/camrec_0.1_amd64.deb),
+   install it, then open camrec from the applications menu.
+2. **Windows portable copy:** download the [portable ZIP](https://github.com/jyotirmay-neuro/camrec/releases/download/v0.1/camrec-0.1-windows-portable.zip),
+   extract the *whole* folder, then run `CHECK this PC.bat` and
+   `START camrec.bat`. It does not need a Python installation.
 3. **Clone and install with pip:** available now on Windows, Linux and macOS.
    Install Git and Python 3.12, then copy the commands under
    [Install from a cloned copy](#install-from-a-cloned-copy). This also works
@@ -31,6 +29,9 @@ your setup before using camrec for an experiment.
 4. **Python wheel:** available on the release page for people who already use
    Python environments. It needs a compatible Python installation and the
    same separately installed camera and video tools described below.
+
+On Ubuntu, if the downloaded `.deb` does not open in your package installer,
+run `sudo apt install ./camrec_0.1_amd64.deb` from its download folder.
 
 Every route needs the camera software for the camera you connect. Basler uses
 `pypylon`; Teledyne FLIR uses Spinnaker and its GenTL producer. Binary packages
@@ -41,12 +42,12 @@ may supply FFmpeg through a dependency; `self-check` verifies it. Follow the
 
 ## Download v0.1
 
-Download the [Python wheel](https://github.com/jyotirmay-neuro/camrec/releases/download/v0.1/camrec-0.1-py3-none-any.whl)
-or [source archive](https://github.com/jyotirmay-neuro/camrec/releases/download/v0.1/camrec-0.1.tar.gz),
-or [browse the release](https://github.com/jyotirmay-neuro/camrec/releases/tag/v0.1).
+The [v0.1 release page](https://github.com/jyotirmay-neuro/camrec/releases/tag/v0.1)
+has the Windows and Ubuntu 24.04 installers, portable ZIP,
+[Python wheel](https://github.com/jyotirmay-neuro/camrec/releases/download/v0.1/camrec-0.1-py3-none-any.whl),
+and [source archive](https://github.com/jyotirmay-neuro/camrec/releases/download/v0.1/camrec-0.1.tar.gz).
 You can also clone the repository and install from the tagged source using the
-instructions below. Windows and Linux installer downloads are pending the
-[binary distribution checks](docs/LICENSING.md).
+instructions below.
 
 ## What camrec can do
 
