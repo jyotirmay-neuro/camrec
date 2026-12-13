@@ -23,3 +23,7 @@ the required Qt source or written offer, and complete a human licence review.
 `packaging/windows/check_distribution.py` blocks a release until the evidence
 is included. The Linux evaluation builder has the same SDK and FFmpeg
 exclusions; a Linux binary release has not been qualified.
+`packaging/linux/build_deb.sh` can build an Ubuntu 24.04 evaluation `.deb` with
+a desktop launcher. Its `--public` option uses the same distribution evidence
+gate. No Linux installer is published until that gate and an install test on a
+clean Ubuntu machine pass.

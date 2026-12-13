@@ -4,6 +4,7 @@ Extracted verbatim from v5.4 (camrec.testing.legacy.v54) in Phase 1 Task 4."""
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -131,11 +132,19 @@ class ProbeResult:
     reason: str
 
 
+def _vaapi_render_device_available() -> bool:
+    """An FFmpeg encoder listing alone does not establish a usable VAAPI device."""
+    return any(os.access(node, os.R_OK | os.W_OK)
+               for node in Path("/dev/dri").glob("renderD*"))
+
+
 def probe(encoder: str) -> ProbeResult:
     if encoder not in registered():
         raise ValueError(f"unknown hardware encoder {encoder}")
     if encoder.endswith("_vaapi") and not sys.platform.startswith("linux"):
         return ProbeResult("absent", "VAAPI needs Linux and an accessible render device")
+    if encoder.endswith("_vaapi") and not _vaapi_render_device_available():
+        return ProbeResult("absent", "VAAPI render device is absent or inaccessible")
     if encoder.endswith("_videotoolbox") and sys.platform != "darwin":
         return ProbeResult("absent", "VideoToolbox needs macOS")
     ffmpeg = detect().ffmpeg

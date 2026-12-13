@@ -52,3 +52,20 @@ def test_public_distribution_gate_fails_closed_until_evidence_is_inside_bundle(t
     (notices / "distribution_evidence.json").write_text(json.dumps({
         key: "THIRD_PARTY_LICENSES/review.txt" for key in module.REQUIRED_EVIDENCE}))
     assert module.check(bundle) == []
+
+
+def test_linux_distribution_gate_rejects_bundled_ffmpeg(tmp_path):
+    script = Path(__file__).resolve().parents[2] / "packaging" / "windows" / "check_distribution.py"
+    spec = importlib.util.spec_from_file_location("check_distribution", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    bundle = tmp_path / "bundle"
+    notices = bundle / "THIRD_PARTY_LICENSES"
+    notices.mkdir(parents=True)
+    (notices / "inventory.json").write_text(json.dumps({"packages": [{"name": "sample", "version": "1",
+        "license_expression": "MIT", "license_files": ["LICENSE"]}], "review_required": []}))
+    (notices / "review.txt").write_text("Reviewed notices")
+    (notices / "distribution_evidence.json").write_text(json.dumps({
+        key: "THIRD_PARTY_LICENSES/review.txt" for key in module.REQUIRED_EVIDENCE}))
+    (bundle / "runtime/lib/python3.12/site-packages/imageio_ffmpeg/binaries").mkdir(parents=True)
+    assert any("bundled ffmpeg executable" in problem for problem in module.check(bundle))

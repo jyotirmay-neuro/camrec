@@ -34,8 +34,9 @@ def check(bundle: Path) -> list[str]:
             problems.append(f"licence metadata or copied notice is missing: {name}")
         if re.search(r"(?<!L)\b(?:A?GPL)(?:-|\b)", expression) or "NONCOMMERCIAL" in expression:
             problems.append(f"licence expression needs review: {name}: {expression}")
-    site = bundle / "runtime" / "Lib" / "site-packages"
-    if (site / "imageio_ffmpeg" / "binaries").exists():
+    sites = [bundle / "runtime" / "Lib" / "site-packages",
+             *bundle.glob("runtime/lib/python*/site-packages")]
+    if any((site / "imageio_ffmpeg" / "binaries").exists() for site in sites):
         problems.append("bundled ffmpeg executable must be removed or have complete source evidence")
     for item in bundle.rglob("*.cti"):
         problems.append(f"GenTL producer is bundled: {item.relative_to(bundle)}")
