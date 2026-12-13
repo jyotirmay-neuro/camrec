@@ -38,6 +38,7 @@ gentl = ["harvesters>=1.4,<2"]
 flir = ["harvesters>=1.4,<2"]
 gui = ["PySide6-Essentials>=6.7"]
 daq = ["neo>=0.14", "nptdms>=1.7"]
+nwb = ["pynwb>=3,<4", "nwbinspector>=0.7,<1", "av>=14,<18"]
 linux = ["jeepney>=0.8"]
 dev = ["pytest>=8", "pytest-qt>=4.4", "pytest-timeout>=2.3", "ruff>=0.6", "build>=1.2"]
 
@@ -63,6 +64,7 @@ only-include = [
     "docs/DEVELOPMENT.md", "docs/INSTALL_MACOS.md", "docs/LICENSING.md",
     "docs/HARDWARE_VALIDATION.md",
     "docs/DAQ_ALIGNMENT.md",
+    "docs/NWB_EXPORT.md",
 ]
 
 [tool.pytest.ini_options]
