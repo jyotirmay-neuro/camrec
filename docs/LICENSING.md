@@ -10,9 +10,11 @@ check their publishers' terms if you plan to copy or redistribute them.
 There is currently no public camrec installer or portable binary release.
 `packaging/windows/build_portable.ps1 -NoInstaller -Public` makes a local
 evaluation copy from the pinned dependency set. It excludes camera SDKs and
-removes the FFmpeg executable from `imageio-ffmpeg`; install FFmpeg and the
-camera SDK separately on the recording computer. Run `camrec setup-ffmpeg
-PATH_TO_FFMPEG` once to remember a local FFmpeg path.
+removes the FFmpeg executable from `imageio-ffmpeg`. On the recording computer,
+run `camrec setup-ffmpeg --download` to fetch FFmpeg into your user data folder,
+or install FFmpeg separately and run `camrec setup-ffmpeg PATH_TO_FFMPEG`.
+Install the camera SDK separately. The downloaded executable is for local use;
+it is not added to a camrec bundle. Install FFprobe separately if needed.
 
 `THIRD_PARTY_LICENSES/inventory.json` lists installed packages and outstanding
 review items. The build is not an approval to redistribute. Before publishing

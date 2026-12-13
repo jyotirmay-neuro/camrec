@@ -136,8 +136,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--archive", action="store_true")
     p.add_argument("--out", required=True)
 
-    p = subs.add_parser("setup-ffmpeg", help="choose an FFmpeg installed on this computer")
+    p = subs.add_parser("setup-ffmpeg", help="download FFmpeg or choose an installed executable")
     p.add_argument("executable", nargs="?", type=Path)
+    p.add_argument("--download", action="store_true", help="download FFmpeg to camrec user data")
 
     p = subs.add_parser("offload", help="copy recordings to another disk and verify them")
     p.add_argument("source")
