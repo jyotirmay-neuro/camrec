@@ -14,6 +14,7 @@ Then run in Terminal:
 ```bash
 git clone https://github.com/jyotirmay-neuro/camrec.git
 cd camrec
+git checkout v0.1
 python3.12 -m venv .venv
 .venv/bin/python -m pip install --upgrade pip
 .venv/bin/python -m pip install '.[basler,gui]'
@@ -29,8 +30,9 @@ your Mac. See [Spinnaker requirements](https://softwareservices.flir.com/spinnak
 and [GenTL setup](https://softwareservices.flir.com/Spinnaker/4.4/guides/genicam-gentl.html).
 
 The `basler` extra installs the Basler Python camera driver; the `gui` extra
-installs the desktop interface. The command installs camrec from the checkout,
-so after `git pull`, run the `pip install '.[basler,gui]'` command again.
+installs the desktop interface. The command installs camrec from the checked-out
+release. After switching to a newer release tag, run the `pip install
+'.[basler,gui]'` command again.
 
 ## If a check fails
 

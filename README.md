@@ -11,6 +11,15 @@ with simulated cameras pass, but recording and synchronisation with physical
 hardware still need [on-device validation](docs/HARDWARE_VALIDATION.md). Check
 your setup before using camrec for an experiment.
 
+## Download v0.1
+
+Download the [Python wheel](https://github.com/jyotirmay-neuro/camrec/releases/download/v0.1/camrec-0.1-py3-none-any.whl)
+or [source archive](https://github.com/jyotirmay-neuro/camrec/releases/download/v0.1/camrec-0.1.tar.gz),
+or [browse the release](https://github.com/jyotirmay-neuro/camrec/releases/tag/v0.1).
+You can also clone the repository and install from the tagged source using the
+instructions below. Windows and Linux installer downloads are pending the
+[binary distribution checks](docs/LICENSING.md).
+
 ## What camrec can do
 
 - **Record with multiple cameras.** Run cameras in sync for different views of
@@ -65,6 +74,7 @@ packages for your operating system from a terminal in the cloned repository.
 ```powershell
 git clone https://github.com/jyotirmay-neuro/camrec.git
 cd camrec
+git checkout v0.1
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install ".[basler,gui]"
 .\.venv\Scripts\camrec.exe self-check
@@ -80,6 +90,7 @@ install the Spinnaker SDK, set `CAMREC_GENTL_CTI`, and run
 ```bash
 git clone https://github.com/jyotirmay-neuro/camrec.git
 cd camrec
+git checkout v0.1
 python3.12 -m venv .venv
 .venv/bin/python -m pip install '.[basler,gui,linux]'
 .venv/bin/camrec self-check
