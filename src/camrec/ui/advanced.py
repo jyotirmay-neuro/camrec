@@ -6,6 +6,7 @@ import json
 import os
 from datetime import datetime, timezone
 
+from PySide6.QtCore import QSignalBlocker
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
@@ -25,12 +26,12 @@ class AdvancedView(QWidget):
     def __init__(self, controller, parent=None, record_view=None):
         super().__init__(parent)
         self.controller = controller
+        self.record_view = record_view
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("Inspect camera capabilities and descriptor conflicts"))
+        layout.addWidget(QLabel("Choose a camera below to inspect its settings and capabilities. "
+                                "Session and app defaults are shared."))
         self.camera = QComboBox(self)
         self.camera.setObjectName("advancedCamera")
-        for info in controller.enumerate():
-            self.camera.addItem(f"{info.model} · {info.serial}", info.serial)
         layout.addWidget(self.camera)
         if record_view is not None:
             from camrec.ui.advanced_settings import AdvancedSettings
@@ -62,6 +63,19 @@ class AdvancedView(QWidget):
         self.details.setObjectName("advancedDetails")
         self.details.setReadOnly(True)
         layout.addWidget(self.details)
+        self.refresh_cameras()
+
+    def refresh_cameras(self):
+        current = self.camera.currentData()
+        vendor = self.record_view.session.vendor if self.record_view is not None else None
+        with QSignalBlocker(self.camera):
+            self.camera.clear()
+            for info in self.controller.enumerate():
+                if vendor is None or info.vendor == vendor:
+                    self.camera.addItem(f"{info.model} · {info.serial}", info.serial)
+            self.camera.setCurrentIndex(max(0, self.camera.findData(current)))
+        if hasattr(self, "settings_panel"):
+            self.settings_panel.refresh()
 
     def _inspect(self):
         serial = self.camera.currentData()

@@ -24,7 +24,8 @@ class SetupView(QWidget):
     def __init__(self, controller, record_view, parent=None):
         super().__init__(parent)
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("Camera setup · changes apply to the next recording"))
+        layout.addWidget(QLabel("Recording settings are separate for each camera below. "
+                                "Group members use the one frame rate set in Record."))
         scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
         content = QWidget(scroll)
@@ -73,6 +74,8 @@ class SetupView(QWidget):
             form.addRow("ROI", roi)
             form.addRow("", roi_status)
             fields["roi"] = roi
+            tile.roi_changed.connect(lambda _serial, value, field=roi, status=roi_status:
+                                     self._show_roi_selection(field, status, value))
 
             clock = QComboBox(box)
             clock.addItems(("free-run", "external"))
@@ -94,6 +97,11 @@ class SetupView(QWidget):
             forms.addWidget(box)
             self.controls[info.serial] = box
             self.fields[info.serial] = fields
+            tile.group_member.toggled.connect(lambda _value, t=tile, spin=fields["fps"]:
+                                              self._sync_group_fps(t, spin, record_view))
+            record_view.group_rate.valueChanged.connect(lambda _value, t=tile, spin=fields["fps"]:
+                                                        self._sync_group_fps(t, spin, record_view))
+            self._sync_group_fps(tile, fields["fps"], record_view)
         forms.addStretch()
         scroll.setWidget(content)
         layout.addWidget(scroll)
@@ -116,6 +124,22 @@ class SetupView(QWidget):
                     fields[role].setCurrentIndex(max(0, index))
             finally:
                 del blockers
+            self._sync_group_fps(tile, fields["fps"], record_view)
+
+    @staticmethod
+    def _sync_group_fps(tile, spin, record_view):
+        grouped = tile.group_member.isChecked()
+        with QSignalBlocker(spin):
+            spin.setValue(record_view.group_rate.value() if grouped else
+                          tile.pending_settings.get("fps", schema.get("fps").default))
+        spin.setEnabled(not grouped)
+        spin.setToolTip("All group cameras use the frame rate shown in Record" if grouped else
+                        "Frame rate for this camera's independent recording")
+
+    @staticmethod
+    def _show_roi_selection(field, status, value):
+        field.setText(",".join(map(str, value)))
+        status.setText("Preview crop will apply to the next recording")
 
     @staticmethod
     def _set_role(tile, role: str, line: str):

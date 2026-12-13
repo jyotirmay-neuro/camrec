@@ -11,6 +11,7 @@ from camrec.controller import Controller
 from camrec.ui.advanced import AdvancedView
 from camrec.ui.decision_queue import DecisionQueueView
 from camrec.ui.diagnostics import DiagnosticsView
+from camrec.ui.display_view import DisplayView
 from camrec.ui.model_library import ModelLibraryWindow
 from camrec.ui.record_view import RecordView
 from camrec.ui.setup_view import SetupView
@@ -31,12 +32,16 @@ class MainWindow(QMainWindow):
         self.setup_view = SetupView(controller, self.record_view)
         self.tabs.addTab(self.setup_view, "Setup")
         self.record_view.profile_loaded.connect(lambda: self.setup_view.refresh_from_profile(self.record_view))
+        self.display_view = DisplayView(self.record_view)
+        self.tabs.addTab(self.display_view, "Display")
         self.advanced_view = AdvancedView(controller, record_view=self.record_view)
         self.tabs.addTab(self.advanced_view, "Advanced")
         self.diagnostics_view = DiagnosticsView(controller)
         self.tabs.addTab(self.diagnostics_view, "Diagnostics")
         self.tabs.currentChanged.connect(
-            lambda index: self.advanced_view.settings_panel.refresh() if index == 2 else None)
+            lambda index: self.advanced_view.settings_panel.refresh()
+            if index == self.tabs.indexOf(self.advanced_view) else None)
+        self.record_view.vendor_selector.currentIndexChanged.connect(self._refresh_vendor_views)
         layout.addWidget(self.tabs)
         layout.addWidget(DecisionQueueView(controller))
         self.setCentralWidget(body)
@@ -44,6 +49,15 @@ class MainWindow(QMainWindow):
         action.setObjectName("actionModelLibrary")
         action.triggered.connect(self.open_model_library)
         self.menuBar().addAction(action)
+
+    def _refresh_vendor_views(self, *_args):
+        index = self.tabs.indexOf(self.setup_view)
+        old = self.setup_view
+        self.tabs.removeTab(index)
+        old.deleteLater()
+        self.setup_view = SetupView(self.controller, self.record_view)
+        self.tabs.insertTab(index, self.setup_view, "Setup")
+        self.advanced_view.refresh_cameras()
 
     def open_model_library(self):
         if self.model_window is None:

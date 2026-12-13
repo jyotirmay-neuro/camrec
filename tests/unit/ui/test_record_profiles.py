@@ -1,5 +1,6 @@
 """The Qt profile controls use the same TOML format as headless recording."""
 
+import numpy as np
 import pytest
 from PySide6.QtCore import QTime
 
@@ -7,6 +8,48 @@ from camrec.controller import Controller
 from camrec.controller.group import Group
 from camrec.testing import FakeCameraSpec, FakeRig
 from camrec.testing.sync_sim import SimulatedSyncDevice
+
+
+@pytest.mark.gui
+def test_three_camera_previews_fit_in_tiled_main_view(qtbot, tmp_path):
+    from camrec.ui.app import create_main_window
+
+    rig = FakeRig(cameras=[FakeCameraSpec(serial=f"B{i}", vendor="basler",
+                                          model="a2A2048-114umBAS", width=64, height=48)
+                           for i in range(3)], workdir=tmp_path / "rig")
+    ctl = Controller(output_dir=tmp_path / "out", env=rig.env)
+    try:
+        window = create_main_window(ctl)
+        qtbot.addWidget(window)
+        window.show()
+        qtbot.waitUntil(lambda: all(tile.isVisible() for tile in window.record_view.tiles))
+        tiles = window.record_view.tiles
+        assert window.height() == 740
+        assert len({tile.y() for tile in tiles}) == 1
+        assert tiles[-1].geometry().right() < window.record_view.tiles_scroll.viewport().width()
+    finally:
+        ctl.close()
+
+
+@pytest.mark.gui
+def test_switching_vendor_refreshes_per_camera_panels(qtbot, tmp_path):
+    from camrec.ui.app import create_main_window
+
+    rig = FakeRig(cameras=[FakeCameraSpec(serial="B1", vendor="basler", model="a2A2048-114umBAS"),
+                           FakeCameraSpec(serial="F1", vendor="flir", model="BFS-U3-16S2M")],
+                  workdir=tmp_path / "rig")
+    ctl = Controller(output_dir=tmp_path / "out", env=rig.env)
+    try:
+        window = create_main_window(ctl)
+        qtbot.addWidget(window)
+        assert set(window.setup_view.fields) == {"B1"}
+        window.record_view.vendor_selector.setCurrentIndex(
+            window.record_view.vendor_selector.findData("flir"))
+        assert set(window.setup_view.fields) == {"F1"}
+        assert window.display_view.camera.currentData() == "F1"
+        assert window.advanced_view.camera.currentData() == "F1"
+    finally:
+        ctl.close()
 
 
 @pytest.mark.gui
@@ -45,6 +88,57 @@ def view(qtbot, tmp_path):
         yield win
     finally:
         ctl.close()
+
+
+@pytest.mark.gui
+def test_popout_keeps_camera_controls_and_docks_on_command(view):
+    record = view.record_view
+    tile = record.tiles[0]
+    tile.popout.click()
+    assert tile.info.serial in record.popouts
+    assert tile.preview_button.isVisible() and tile.record.isVisible() and tile.stop.isVisible()
+    assert tile.popout.text() == "Dock camera"
+    tile.popout.click()
+    assert tile.info.serial not in record.popouts
+    assert tile.popout.text() == "Pop out"
+
+
+@pytest.mark.gui
+def test_per_camera_record_settings_and_display_only_preview(view):
+    setup = view.setup_view
+    a, b = view.record_view.tiles
+    setup.fields[a.info.serial]["exposure_us"].setValue(2400)
+    setup.fields[b.info.serial]["exposure_us"].setValue(5100)
+    assert a.pending_settings["exposure_us"] == 2400
+    assert b.pending_settings["exposure_us"] == 5100
+
+    display = view.display_view
+    display.camera.setCurrentIndex(display.camera.findData(a.info.serial))
+    display.controls["brightness"].setValue(50)
+    assert a.display_adjusted and not b.display_adjusted
+    assert a.display_notice.text().startswith("DISPLAY ONLY")
+    assert "display_brightness" not in a.pending_settings
+    a._show_preview(np.zeros((8, 8), dtype=np.uint8))
+    assert a.preview.pixmap().toImage().pixelColor(0, 0).red() > 0
+    b._show_preview(np.zeros((8, 8), dtype=np.uint8))
+    assert b.preview.pixmap().toImage().pixelColor(0, 0).red() == 0
+
+    a.group_member.setChecked(True)
+    view.record_view.group_rate.setValue(42)
+    assert not setup.fields[a.info.serial]["fps"].isEnabled()
+    assert setup.fields[a.info.serial]["fps"].value() == 42
+    assert setup.fields[b.info.serial]["fps"].isEnabled()
+
+
+@pytest.mark.gui
+def test_starter_video_presets_apply_to_all_idle_cameras(view):
+    record = view.record_view
+    choice = record.profile_selector.findData("starter:FFV1")
+    assert choice >= 0
+    record.profile_selector.setCurrentIndex(choice)
+    assert record.session.codec == "FFV1"
+    assert all(tile.pending_codec == "FFV1" for tile in record.tiles)
+    assert view.setup_view.fields[record.tiles[0].info.serial]["codec"].currentText() == "FFV1"
 
 
 @pytest.mark.gui

@@ -1,11 +1,50 @@
 """The Qt tile renders the owned preview after the camera returns its frame buffers."""
 
 import pytest
-from PySide6.QtCore import QTime
+from PySide6.QtCore import QPoint, Qt, QTime
+from PySide6.QtTest import QTest
 
 from camrec.controller import Controller
 from camrec.platform import is_locked
 from camrec.testing import FakeCameraSpec, FakeRig
+
+
+@pytest.mark.gui
+def test_dragging_live_preview_crops_next_recording(qtbot, monkeypatch, tmp_path):
+    from camrec.ui.app import create_main_window
+
+    monkeypatch.setattr("camrec.controller.camera_session.available_ram_bytes", lambda: 16 << 30)
+    rig = FakeRig(cameras=[FakeCameraSpec(serial="FAKE0001", width=128, height=96)],
+                  workdir=tmp_path / "rig")
+    ctl = Controller(output_dir=tmp_path / "out", env=rig.env)
+    try:
+        window = create_main_window(ctl)
+        qtbot.addWidget(window)
+        window.show()
+        tile = window.record_view.tiles[0]
+        tile.preview_button.click()
+        qtbot.waitUntil(lambda: tile.preview.pixmap() is not None and
+                        not tile.preview.pixmap().isNull(), timeout=10000)
+        bounds = tile.preview._image_rect()
+        start = bounds.topLeft() + QPoint(bounds.width() // 4, bounds.height() // 4)
+        end = bounds.topLeft() + QPoint(3 * bounds.width() // 4, 3 * bounds.height() // 4)
+        QTest.mousePress(tile.preview, Qt.MouseButton.LeftButton, pos=start)
+        QTest.mouseMove(tile.preview, end)
+        QTest.mouseRelease(tile.preview, Qt.MouseButton.LeftButton, pos=end)
+        assert tile.pending_settings.get("roi") is not None, (bounds, tile.preview._start, tile.status.text())
+        qtbot.waitUntil(lambda: tile._preview_roi == tile.pending_settings.get("roi"), timeout=10000)
+        x, y, width, height = tile.pending_settings["roi"]
+        assert 0 < x < 128 and 0 < y < 96
+        assert 16 <= width < 128 and 16 <= height < 96
+        assert window.setup_view.fields[tile.info.serial]["roi"].text() == f"{x},{y},{width},{height}"
+        tile.subject.setText("crop-test")
+        tile.duration.setTime(QTime(0, 0, 1))
+        tile.record.click()
+        assert tile.camera.recording.width == width
+        assert tile.camera.recording.height == height
+        tile.camera.wait_finished(timeout=120)
+    finally:
+        ctl.close()
 
 
 @pytest.mark.gui
@@ -134,7 +173,7 @@ def test_camera_tile_popout_returns_to_record_view(qtbot, tmp_path):
         dialog = view.popouts["FAKE0001"]
         assert tile.parent() is dialog
         dialog.close()
-        assert tile.parent() is view
+        assert tile.parent() is view.tiles_content
         assert "FAKE0001" not in view.popouts
     finally:
         ctl.close()

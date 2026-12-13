@@ -56,7 +56,7 @@ def test_generated_advanced_controls_apply_and_audit(qtbot, monkeypatch, tmp_pat
     try:
         window = create_main_window(ctl)
         qtbot.addWidget(window)
-        panel = window.tabs.widget(2).settings_panel
+        panel = window.advanced_view.settings_panel
         assert len(panel.widgets) >= 30
         encoder = panel.findChild(QComboBox, "advancedSetting:encoder")
         encoder.setCurrentText("cpu")
