@@ -11,30 +11,49 @@ with simulated cameras pass, but recording and synchronisation with physical
 hardware still need [on-device validation](docs/HARDWARE_VALIDATION.md). Check
 your setup before using camrec for an experiment.
 
+## What camrec can do
+
+- **Record with multiple cameras.** Run cameras in sync for different views of
+  one experiment, or start and stop them individually for different subjects
+  and experiments happening at the same time.
+- **Use Basler or FLIR cameras.** Different models of one brand can share a
+  session. Included camera definitions and starter video presets help you get
+  started; you can configure and save your own setup for other models.
+- **Set up recordings in a window.** Preview each camera, choose its settings
+  and duration, drag over the live image to crop the area you record, watch
+  its status, and save setups to use again. A smaller area can reduce file size
+  and may allow faster recording. A saved setup can also run without the window.
+- **Choose how cameras are timed.** Let each camera run on its own, use an
+  external TTL trigger, or use a SyncLink board or camera output to keep
+  multiple cameras in step. Cameras in a sync group use one shared frame rate.
+  The hardware routes still need bench validation.
+- **Tune each camera without changing the saved image by accident.** Setup
+  gives each camera its own exposure, gain, crop and other recording settings.
+  Display brightness, contrast and gamma change only the preview; camrec
+  shows a notice when the screen image differs from the saved video.
+- **Check that the video is complete.** camrec verifies finished video, reports
+  missing frames and timing problems, and can recover after an interruption.
+- **Connect video with other data.** Use camera timing signals, align with
+  recorded digital events, and export video with frame times for analysis.
+- **Manage the work after recording.** Check whether the computer can handle
+  the planned setup, copy verified files to another disk, schedule recordings,
+  and receive error alerts.
+
+See the [full feature list](docs/FEATURES.md) for everyday use and the separate
+[technical details](docs/TECHNICAL_DETAILS.md) for formats, files, commands,
+and extension points. The simulated tests do not establish performance on a
+particular camera, DAQ, or SyncLink board.
+
 ## Camera support
 
 | Camera | Version 0.1 status |
 | --- | --- |
-| Basler | Native `pypylon` driver included; physical camera validation is still pending. |
-| Teledyne FLIR USB3/GigE | GenTL driver included. Install the Spinnaker SDK and `camrec[flir]`; physical camera validation is pending. |
+| Basler | Recording driver included; physical camera validation is pending. |
+| Teledyne FLIR USB3/GigE | Recording driver included; vendor camera software is required; physical camera validation is pending. |
 
-FLIR needs the [Spinnaker GenTL producer](https://softwareservices.flir.com/Spinnaker/4.4/guides/genicam-gentl.html)
-from Teledyne's SDK. Set `CAMREC_GENTL_CTI` to the full path of its `.cti` file,
-or make its directory available through `GENICAM_GENTL64_PATH`. Run `camrec doctor flir`
-to check discovery. Supported pixel formats are Mono8/10/12/16, Mono10p,
-Mono12p, Mono12Packed, Bayer 8-bit and RGB/BGR8 when the camera advertises
-them. Packed frames are stored as 16-bit samples in RAW files. H.264/H.265
-recordings of higher-bit-depth frames currently convert to 8-bit video;
-the conversion is recorded in the chunk verification data. Use FFV1 for
-bit-exact high-depth recordings. Model-specific
-timing and electrical features require [hardware qualification](docs/HARDWARE_VALIDATION.md).
-
-Basler can also use its GenTL producer for a headless recording trial. Install
-`camrec[gentl]`, set `CAMREC_GENTL_CTI` to a
-**Basler** `.cti` file, and add `route = "gentl"` under `[session]` in the
-recording profile. The default Basler route remains pypylon. The GenTL route
-has passed simulated recording tests but still needs a physical Basler trial.
-Run `camrec doctor basler-gentl` to check producer discovery before recording.
+See [technical camera support](docs/TECHNICAL_DETAILS.md#recording-and-camera-control)
+for driver routes, image formats, and vendor setup. Model-specific timing and
+electrical features require [hardware qualification](docs/HARDWARE_VALIDATION.md).
 
 ## Install from source
 
@@ -49,7 +68,7 @@ cd camrec
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install ".[basler,gui]"
 .\.venv\Scripts\camrec.exe self-check
-.\.venv\Scripts\camrec-gui.exe
+.\.venv\Scripts\camrec.exe
 ```
 
 For a FLIR camera, install `".[flir,gui]"` in place of `".[basler,gui]"`,
@@ -128,6 +147,8 @@ folder until you have checked the result.
 
 ## More information
 
+- [Full feature list](docs/FEATURES.md)
+- [Technical details and formats](docs/TECHNICAL_DETAILS.md)
 - [Hardware checks and current limits](docs/HARDWARE_VALIDATION.md)
 - [macOS source installation](docs/INSTALL_MACOS.md)
 - [SyncLink AVR board and wiring](firmware/synclink-avr/README.md)

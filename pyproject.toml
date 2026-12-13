@@ -62,6 +62,7 @@ only-include = [
     "src", "tests", "firmware", "packaging", "basler_ir_recorder.py",
     "requirements.txt", "requirements-dev.txt",
     "docs/DEVELOPMENT.md", "docs/INSTALL_MACOS.md", "docs/LICENSING.md",
+    "docs/FEATURES.md", "docs/TECHNICAL_DETAILS.md",
     "docs/HARDWARE_VALIDATION.md",
     "docs/DAQ_ALIGNMENT.md",
     "docs/NWB_EXPORT.md",
@@ -70,6 +71,7 @@ only-include = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests/unit"]
+markers = ["gui: Qt interface tests"]
 
 [tool.ruff]
 line-length = 120
