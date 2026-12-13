@@ -125,10 +125,11 @@ Basler desktop route, `camrec[flir,gui]` for FLIR GenTL, `camrec[daq]` for
 DAQ file importers, and `camrec[nwb]` for NWB export. The FLIR route also
 needs the vendor's Spinnaker GenTL producer on the recording computer.
 
-Source installation works from a Git checkout on Windows and Linux; macOS is
-documented as a best-effort source route. A Windows evaluation bundle can be
-built locally. There is no public binary release: its third-party licence
-evidence and clean-machine testing are still pending. On any platform, first
+Source installation works from a Git checkout on Windows and Linux; macOS has
+passed the hardware-free CI suite but its camera installation remains untested.
+Windows and Ubuntu evaluation installers can be built locally. There is no
+public binary release: third-party licence evidence, clean-machine installation,
+and hardware checks are still pending. On any platform, first
 run `camrec self-check`, make a short supervised trial at the intended settings,
 then inspect `camrec check` before relying on a recording.
 

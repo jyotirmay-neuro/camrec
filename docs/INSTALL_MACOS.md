@@ -1,8 +1,9 @@
 # Install camrec on macOS
 
 This is a source installation for an Apple Silicon Mac. There is no macOS app
-bundle or installer yet, and a complete recording has not been tested on a
-Mac. Start with a short, supervised trial; see the [hardware checklist](HARDWARE_VALIDATION.md)
+bundle or installer yet. The hardware-free Phase 2 suite passes on macOS CI;
+a complete recording with a physical camera has not been tested on a Mac.
+Start with a short, supervised trial; see the [hardware checklist](HARDWARE_VALIDATION.md)
 before using it for an experiment.
 
 ## Install

@@ -90,7 +90,8 @@ For a FLIR camera on Linux, use `'.[flir,gui,linux]'` and install the matching
 Spinnaker SDK and GenTL producer. Set `CAMREC_GENTL_CTI` before starting camrec.
 
 For Apple Silicon Macs, use the separate [macOS installation guide](docs/INSTALL_MACOS.md).
-The macOS route has not yet been tested on a Mac. If `self-check` cannot see
+The macOS software acceptance suite passes on a macOS CI runner; a clean
+source install with a physical camera has not been checked. If `self-check` cannot see
 your camera or cannot verify FFmpeg, resolve that before recording. On Linux,
 `.venv/bin/camrec doctor linux` shows camera permission setup steps.
 

@@ -1,6 +1,7 @@
 # Using camrec with real hardware
 
-camrec 0.1 has passed tests with simulated cameras and sync devices. The checks
+camrec 0.1 has passed the hardware-free Phase 2 suite on Windows, Ubuntu, and
+macOS CI with simulated cameras and sync devices. The checks
 below have **not** been completed with a physical camera and board. Until they
 are, use camrec only for supervised trial recordings and keep another way to
 capture important data.
