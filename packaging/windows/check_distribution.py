@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from pathlib import Path
 
 REQUIRED_EVIDENCE = ("cpython_notices", "native_library_notices", "qt_source_or_offer",
@@ -31,7 +32,7 @@ def check(bundle: Path) -> list[str]:
         expression = str(row.get("license_expression") or "").upper()
         if not expression or not row.get("license_files"):
             problems.append(f"licence metadata or copied notice is missing: {name}")
-        if any(token in expression for token in ("AGPL", "GPL-ONLY", "NONCOMMERCIAL")):
+        if re.search(r"(?<!L)\b(?:A?GPL)(?:-|\b)", expression) or "NONCOMMERCIAL" in expression:
             problems.append(f"licence expression needs review: {name}: {expression}")
     site = bundle / "runtime" / "Lib" / "site-packages"
     if (site / "imageio_ffmpeg" / "binaries").exists():

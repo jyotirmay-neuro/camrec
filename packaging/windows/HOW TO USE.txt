@@ -1,6 +1,7 @@
 camrec 0.1 - Windows evaluation copy
 
-1. Keep this folder together. START camrec.bat opens the recorder.
+1. Keep this folder together. START camrec.bat opens the recorder and a
+   linked terminal. DO NOT CLOSE THAT TERMINAL while camrec is running.
 2. Before your first recording, run CHECK this PC.bat. It checks FFmpeg,
    connected cameras, available memory, disk space, and system services.
 3. Install the driver for your camera. If uv is available, open PowerShell
@@ -17,8 +18,10 @@ camrec 0.1 - Windows evaluation copy
    runtime\python.exe -m camrec doctor flir to check camera discovery.
    The camera SDK and GenTL producer are not included in this copy.
 
-   The recording PC must also have an FFmpeg executable. Put it on PATH or
-   set IMAGEIO_FFMPEG_EXE to its full path.
+   The recording PC must also have FFmpeg and FFprobe. Install them locally,
+   then run runtime\python.exe -m camrec setup-ffmpeg C:\path\to\ffmpeg.exe.
+   camrec remembers that path for the next launch. FFprobe should be next to
+   FFmpeg or on PATH. Neither executable is in this evaluation bundle.
 4. Run CHECK this PC.bat again. Confirm that FFmpeg passes its video test
    and that the intended camera appears.
 5. Open START camrec.bat, enter a subject ID, and make a short trial

@@ -11,6 +11,7 @@ import argparse
 import importlib
 import sys
 from collections.abc import Callable, Sequence
+from pathlib import Path
 
 from camrec import __version__
 
@@ -33,6 +34,7 @@ HANDLERS: dict[str, str] = {
     "align": "camrec.commands.align:run",
     "export-nwb": "camrec.commands.export_nwb:run",
     "offload": "camrec.commands.offload:run",
+    "setup-ffmpeg": "camrec.commands.setup_ffmpeg:run",
 }
 
 # v5.4 flags kept as aliases (plan §10.2): flag -> (subcommand, number of positional values it takes)
@@ -134,6 +136,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--archive", action="store_true")
     p.add_argument("--out", required=True)
 
+    p = subs.add_parser("setup-ffmpeg", help="choose an FFmpeg installed on this computer")
+    p.add_argument("executable", nargs="?", type=Path)
+
     p = subs.add_parser("offload", help="copy recordings to another disk and verify them")
     p.add_argument("source")
     p.add_argument("dest")
@@ -172,6 +177,13 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 def gui_main() -> int:
     """Entry point of `camrec-gui` and of `camrec` without a subcommand."""
+    if sys.stderr is not None and sys.stderr.isatty():
+        print("=" * 64, file=sys.stderr)
+        print("  CAMREC IS RUNNING", file=sys.stderr)
+        print("  !! DO NOT CLOSE THIS TERMINAL WHILE THE APP IS OPEN !!", file=sys.stderr)
+        print("  Closing it stops the recorder. Close camrec from its window", file=sys.stderr)
+        print("  after recordings are verified.", file=sys.stderr)
+        print("=" * 64, file=sys.stderr, flush=True)
     from camrec.settings.runtime import apply_user_settings
 
     apply_user_settings()

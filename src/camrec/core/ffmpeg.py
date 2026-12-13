@@ -17,6 +17,11 @@ from camrec.platform.compat import CREATE_NO_WINDOW, IS_WINDOWS
 
 
 def _find_exe(name: str) -> str | None:
+    if name == "ffprobe" and os.environ.get("IMAGEIO_FFMPEG_EXE"):
+        ffmpeg = Path(os.environ["IMAGEIO_FFMPEG_EXE"])
+        sibling = ffmpeg.with_name("ffprobe.exe" if IS_WINDOWS else "ffprobe")
+        if sibling.is_file() and os.access(sibling, os.X_OK):
+            return str(sibling)
     p = shutil.which(name)
     if p:
         return p

@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import time
-
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QFormLayout, QLabel, QProgressBar, QVBoxLayout, QWidget
 
 from camrec.core.disk import free_bytes
+from camrec.core.util import host_ns
 
 
 class DiagnosticsView(QWidget):
@@ -56,6 +55,6 @@ class DiagnosticsView(QWidget):
         active = [r for r in recordings if r.state == "recording"]
         errors = sum(r.stats.usb_link_errors + r.stats.usb_phy_errors for r in active)
         self.usb.setText(str(errors) if active else "No active recording")
-        ages = [(time.monotonic_ns() - r.last_frame_mono_ns) / 1e6 for r in active
+        ages = [(host_ns() - r.last_frame_mono_ns) / 1e6 for r in active
                 if r.last_frame_mono_ns is not None]
         self.latency.setText(f"{max(ages):.0f} ms" if ages else "No frame received")

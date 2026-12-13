@@ -49,6 +49,7 @@ package and recording checks, use:
 
 ```text
 python -m pytest tests/acceptance -m phase1 -q
+python -m pytest tests/acceptance -m phase2 -q
 ```
 
 Before connecting camrec to a camera or SyncLink board for an experiment,

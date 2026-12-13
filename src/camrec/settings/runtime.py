@@ -16,6 +16,9 @@ CONSTANT_NAMES = {"pylon_buffer_min_count": "PYLON_BUFFER_MIN",
 
 
 def apply_user_settings() -> dict[str, object]:
+    from camrec.tools.first_run import apply_ffmpeg_path
+
+    apply_ffmpeg_path()
     saved = store.load()
     applied = {}
     for setting in schema.SETTINGS:

@@ -14,6 +14,10 @@ on:
         description: Run the optional Python 3.10 and NumPy 1 golden gate
         type: boolean
         default: false
+      phase2_full:
+        description: Run the full hardware-free Phase 2 gate (includes macOS)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -78,9 +82,41 @@ jobs:
 
       # Full gate is deliberately manual to avoid paying for the slow portable build on every push.
       - name: Phase 1 full acceptance (blocking on manual runs)
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && !inputs.phase2_full
         shell: bash
         run: $PY -m pytest tests/acceptance -m phase1 -q --timeout 3600 -p no:cacheprovider
+
+      - name: Install Phase 2 export dependencies
+        if: github.event_name == 'workflow_dispatch' && inputs.phase2_full
+        shell: bash
+        run: uv pip install --python "$PY" -e ".[daq,nwb]"
+
+      - name: Phase 2 hardware-free acceptance
+        if: github.event_name == 'workflow_dispatch' && inputs.phase2_full
+        shell: bash
+        run: CAMREC_BUILD_PYTHON="$PY" $PY -m pytest tests/acceptance -m phase2 -q --timeout 3600 -p no:cacheprovider
+
+  macos-phase2:
+    if: github.event_name == 'workflow_dispatch' && inputs.phase2_full
+    name: macos / py3.12 / Phase 2
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      QT_QPA_PLATFORM: offscreen
+      UV_PYTHON_PREFERENCE: only-managed
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: astral-sh/setup-uv@v6
+      - name: Install camrec and acceptance dependencies
+        run: |
+          uv venv --seed --python 3.12 .venv
+          uv pip install --python .venv/bin/python -e ".[dev,gui,flir,daq,nwb]"
+      - name: Phase 2 hardware-free acceptance
+        env:
+          CAMREC_BUILD_PYTHON: .venv/bin/python
+        run: .venv/bin/python -m pytest tests/acceptance -m phase2 -q --timeout 3600 -p no:cacheprovider
 
   py310-golden:
     if: github.event_name == 'workflow_dispatch' && inputs.phase2_py310

@@ -13,10 +13,10 @@ class SetupTestsView(QGroupBox):
         self.status = QLabel("Select group cameras and line roles before checking the setup.", self)
         self.status.setWordWrap(True)
         for key, label in (
-            ("testPulses", "Check trigger pulses"),
-            ("testTtlInputs", "Check TTL inputs"),
-            ("testExposureFeedback", "Check exposure feedback"),
-            ("testSecondaryFollows", "Check secondary cameras"),
+            ("testPulses", "Review trigger pulse setup"),
+            ("testTtlInputs", "Review TTL input setup"),
+            ("testExposureFeedback", "Review exposure feedback setup"),
+            ("testSecondaryFollows", "Review secondary camera setup"),
         ):
             button = QPushButton(label, self)
             button.setObjectName(key)
