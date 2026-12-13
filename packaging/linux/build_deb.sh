@@ -24,6 +24,9 @@ stage="$(mktemp -d -t camrec-deb.XXXXXX)"
 trap 'rm -rf -- "$stage"' EXIT
 bundle="$stage/opt/camrec"
 mkdir -p "$bundle" "$stage/usr/bin" "$stage/usr/share/applications" "$stage/DEBIAN"
+mkdir -p "$stage/usr/share/doc/camrec"
+cp "$repo/docs/EXTERNAL_SOFTWARE.md" "$stage/usr/share/doc/camrec/EXTERNAL_SOFTWARE.md"
+cp "$repo/docs/LICENSING.md" "$stage/usr/share/doc/camrec/LICENSING.md"
 "$python" -m venv --copies "$bundle/runtime"
 runtime="$bundle/runtime/bin/python"
 "$runtime" -m pip install --upgrade pip

@@ -11,6 +11,34 @@ with simulated cameras pass, but recording and synchronisation with physical
 hardware still need [on-device validation](docs/HARDWARE_VALIDATION.md). Check
 your setup before using camrec for an experiment.
 
+## Install camrec
+
+**Choose the simplest available option for your computer:**
+
+1. **Windows installer or Linux installer:** download the installer from the
+   [v0.1 release](https://github.com/jyotirmay-neuro/camrec/releases/tag/v0.1)
+   when it is listed there, run it, then open camrec from the Start menu or
+   applications menu. The binary installers are still being prepared and are
+   not currently downloadable.
+2. **Windows portable copy:** when its ZIP appears on the release page, extract
+   the *whole* folder and run `CHECK this PC.bat`, then `START camrec.bat`.
+   It does not need a Python installation. The portable ZIP is not currently
+   downloadable.
+3. **Clone and install with pip:** available now on Windows, Linux and macOS.
+   Install Git and Python 3.12, then copy the commands under
+   [Install from a cloned copy](#install-from-a-cloned-copy). This also works
+   when no installer is available for your computer.
+4. **Python wheel:** available on the release page for people who already use
+   Python environments. It needs a compatible Python installation and the
+   same separately installed camera and video tools described below.
+
+Every route needs the camera software for the camera you connect. Basler uses
+`pypylon`; Teledyne FLIR uses Spinnaker and its GenTL producer. Binary packages
+do not include these vendor components or an FFmpeg executable. A pip install
+may supply FFmpeg through a dependency; `self-check` verifies it. Follow the
+[external software guide](docs/EXTERNAL_SOFTWARE.md) after installation and run
+`camrec self-check` before your first recording.
+
 ## Download v0.1
 
 Download the [Python wheel](https://github.com/jyotirmay-neuro/camrec/releases/download/v0.1/camrec-0.1-py3-none-any.whl)
@@ -64,10 +92,13 @@ See [technical camera support](docs/TECHNICAL_DETAILS.md#recording-and-camera-co
 for driver routes, image formats, and vendor setup. Model-specific timing and
 electrical features require [hardware qualification](docs/HARDWARE_VALIDATION.md).
 
-## Install from source
+## Install from a cloned copy
 
-You need Git and Python 3.12. Connect your camera and install the
-packages for your operating system from a terminal in the cloned repository.
+You need [Git](https://git-scm.com/downloads) and
+[Python 3.12](https://www.python.org/downloads/). Copy the commands for your operating system into
+a terminal. They download the camrec source, create a private Python environment
+inside it, and install camrec and its desktop interface with pip. Install your
+camera's software using the [external software guide](docs/EXTERNAL_SOFTWARE.md).
 
 **Windows (PowerShell)**
 

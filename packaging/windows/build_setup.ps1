@@ -26,17 +26,20 @@ if (Get-ChildItem -LiteralPath $bundlePath -Recurse -File -Filter '*.cti' |
         Select-Object -First 1) {
     throw 'Refusing to bundle a GenTL producer'
 }
-if ($ForDistribution) {
-    $runtimePython = Join-Path $bundlePath 'runtime\python.exe'
-    & $runtimePython (Join-Path $PSScriptRoot 'check_distribution.py') $bundlePath
-    if ($LASTEXITCODE) { throw 'Public distribution evidence gate failed' }
-}
 if (-not $Compiler) {
     $found = Get-Command ISCC.exe -ErrorAction SilentlyContinue
     if ($found) { $Compiler = $found.Source }
 }
 if (-not $Compiler -or -not (Test-Path -LiteralPath $Compiler)) {
     throw 'Inno Setup ISCC.exe is required to build Setup.exe'
+}
+$innoLicence = Join-Path (Split-Path -Parent $Compiler) 'license.txt'
+if (-not (Test-Path -LiteralPath $innoLicence)) { throw 'Inno Setup licence is missing' }
+Copy-Item -LiteralPath $innoLicence -Destination (Join-Path $bundlePath 'THIRD_PARTY_LICENSES\Inno-Setup-LICENSE.txt') -Force
+if ($ForDistribution) {
+    $runtimePython = Join-Path $bundlePath 'runtime\python.exe'
+    & $runtimePython (Join-Path $PSScriptRoot 'check_distribution.py') $bundlePath
+    if ($LASTEXITCODE) { throw 'Public distribution evidence gate failed' }
 }
 New-Item -ItemType Directory -Force -Path $outPath | Out-Null
 $log = Join-Path $outPath 'iscc.log'

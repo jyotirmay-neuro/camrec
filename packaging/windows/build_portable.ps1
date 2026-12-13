@@ -51,6 +51,7 @@ foreach ($name in 'START camrec.bat', 'CHECK this PC.bat', 'HOW TO USE.txt') {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $outPath
 }
 Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination $outPath
+Copy-Item -LiteralPath (Join-Path $repo 'docs\EXTERNAL_SOFTWARE.md') -Destination (Join-Path $outPath 'EXTERNAL SOFTWARE.md')
 Set-Content -LiteralPath (Join-Path $outPath 'portable.txt') -Value 'camrec 0.1' -Encoding ASCII
 $licences = Join-Path $outPath 'THIRD_PARTY_LICENSES'
 & $python (Join-Path $PSScriptRoot 'generate_licenses.py') $site $licences
@@ -59,13 +60,17 @@ Copy-Item -LiteralPath (Join-Path $base 'LICENSE.txt') -Destination (Join-Path $
 if (Get-ChildItem -LiteralPath $outPath -Recurse -File -Filter '*.cti' | Select-Object -First 1) {
     throw 'GenTL producer found in bundle'
 }
+if ($Public) {
+    & $python (Join-Path $PSScriptRoot 'check_distribution.py') $outPath
+    if ($LASTEXITCODE) { throw 'Public distribution evidence gate failed' }
+}
 if (-not $NoZip -and -not $NoInstaller) {
     $zip = "$outPath.zip"
     if (Test-Path -LiteralPath $zip) { throw "Zip already exists: $zip" }
     Compress-Archive -LiteralPath $outPath -DestinationPath $zip -CompressionLevel Optimal
 }
 if (-not $NoInstaller) {
-    & (Join-Path $PSScriptRoot 'build_setup.ps1') -Bundle $outPath
+    & (Join-Path $PSScriptRoot 'build_setup.ps1') -Bundle $outPath -ForDistribution:$Public
     if ($LASTEXITCODE) { throw 'Setup build failed' }
 }
 Write-Host "Built evaluation bundle at $outPath; review THIRD_PARTY_LICENSES before distribution"

@@ -1,0 +1,33 @@
+Qt source and user rights for camrec 0.1 binary packages
+
+camrec uses the Qt 6.12.1 libraries and Qt for Python (PySide6 Essentials and
+shiboken6) 6.12.1 under the LGPL 3.0 option. Recipients may modify and replace
+these libraries in their copy of camrec. The LGPL 3.0 and GPL 3.0 texts are
+included in THIRD_PARTY_LICENSES. camrec's own source is BSD 3-Clause.
+
+The complete corresponding source for the unmodified upstream libraries is
+available from the Qt project's official archives:
+
+Qt 6.12.1:
+https://download.qt.io/official_releases/qt/6.12/6.12.1/single/qt-everywhere-src-6.12.1.tar.xz
+SHA-256 cedb7a6dd4aec5d1c9d03df46028a523c9a274869528a6f3041667f47d14966f
+
+Qt for Python 6.12.1:
+https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.1-src/pyside-setup-everywhere-src-6.12.1.tar.xz
+SHA-256 0aa1cc6fccad1a3d326c01a793597d2c7cc9c81a9da2c2dd37e5d0bab04f2300
+
+If either official archive is unavailable, the camrec maintainers will provide
+the corresponding source for the version distributed with this binary on
+request, without charge. Request it by opening an issue at
+https://github.com/jyotirmay-neuro/camrec/issues. This offer remains open while
+the binary is distributed and for at least three years after its last release.
+
+Windows portable users can replace compatible Qt DLLs in
+runtime\Lib\site-packages\PySide6 and PySide6/shiboken6 extension files
+in runtime\Lib\site-packages. Close camrec first, preserve the original files,
+and use the same Qt/PySide6 version and architecture. Installer users can copy
+the installation folder to a writable location before replacement. Linux users
+can copy /opt/camrec to a writable location, replace the shared Qt libraries
+and bindings in its runtime/lib/python3.12/site-packages, then launch the copied
+runtime. Run the supplied self-check and a short trial recording after any
+replacement. The application does not check or block modified Qt libraries.

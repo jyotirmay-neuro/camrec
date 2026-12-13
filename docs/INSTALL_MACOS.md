@@ -33,15 +33,16 @@ The `basler` extra installs the Basler Python camera driver; the `gui` extra
 installs the desktop interface. The command installs camrec from the checked-out
 release. After switching to a newer release tag, run the `pip install
 '.[basler,gui]'` command again.
+See the [external software guide](EXTERNAL_SOFTWARE.md) for the camera SDK,
+FFmpeg and optional FFprobe. Install these separately before the first recording.
 
 ## If a check fails
 
 - **Camera missing:** confirm that the camera is connected, visible to
   Basler's tools, and listed by `camrec self-check` before recording.
 - **FFmpeg fails:** run `.venv/bin/camrec doctor macos` for diagnostics.
-  If you use a separate FFmpeg executable, point camrec at it in the same
-  Terminal session with `export IMAGEIO_FFMPEG_EXE=/path/to/ffmpeg`, then
-  rerun `self-check`.
+  Run `.venv/bin/camrec setup-ffmpeg --download`, or install FFmpeg and run
+  `.venv/bin/camrec setup-ffmpeg /path/to/ffmpeg`, then rerun `self-check`.
 - **Python package will not install:** check that Terminal is using the
   intended Python 3.12 and Apple Silicon architecture. A compatible package
   wheel must be available for your macOS and Python combination.

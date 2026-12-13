@@ -4,19 +4,21 @@ camrec 0.1 - Windows evaluation copy
    linked terminal. DO NOT CLOSE THAT TERMINAL while camrec is running.
 2. Before your first recording, run CHECK this PC.bat. It checks FFmpeg,
    connected cameras, available memory, disk space, and system services.
-3. Install the driver for your camera. If uv is available, open PowerShell
-   in this folder. For Basler, run:
+3. Install the driver for your camera. Open PowerShell in this folder.
+   For Basler, run:
 
-   uv pip install --python runtime\python.exe --target runtime\Lib\site-packages pypylon
+   .\runtime\python.exe -m pip install --target runtime\Lib\site-packages pypylon
 
-   For Teledyne FLIR, install the Spinnaker SDK on this PC, then run:
+   For Teledyne FLIR, install the Spinnaker SDK and its matching GenTL
+   producer on this PC from Teledyne FLIR. Then run:
 
-   uv pip install --python runtime\python.exe --target runtime\Lib\site-packages harvesters
+   .\runtime\python.exe -m pip install --target runtime\Lib\site-packages harvesters
 
    Set CAMREC_GENTL_CTI to the full path of Spinnaker_GenTL.cti (or the
    corresponding FLIR_GenTL*.cti supplied with your SDK). Run
    runtime\python.exe -m camrec doctor flir to check camera discovery.
-   The camera SDK and GenTL producer are not included in this copy.
+   The camera SDK, GenTL producer, and Basler driver are not included in
+   this copy. Obtain them from their publishers for your camera and OS.
 
    Get FFmpeg for this computer with:
 
@@ -27,7 +29,8 @@ camrec 0.1 - Windows evaluation copy
    runtime\python.exe -m camrec setup-ffmpeg C:\path\to\ffmpeg.exe
 
    camrec remembers that path for the next launch. The download does not
-   include FFprobe; install it separately for workflows that need it.
+   include FFprobe. Install the matching FFprobe from FFmpeg and put it on
+   PATH for workflows that need it.
    Neither executable is in this evaluation bundle.
 4. Run CHECK this PC.bat again. Confirm that FFmpeg passes its video test
    and that the intended camera appears.
@@ -38,4 +41,5 @@ camrec 0.1 - Windows evaluation copy
 
 This copy is for supervised evaluation. Real camera and sync hardware
 still need validation. For source installation and recording instructions,
-see https://github.com/jyotirmay-neuro/camrec
+see https://github.com/jyotirmay-neuro/camrec. More steps for tools that
+are not included are in EXTERNAL SOFTWARE.md beside this file.
