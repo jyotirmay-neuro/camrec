@@ -4,6 +4,7 @@ import http.server
 import json
 import os
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -109,7 +110,10 @@ def test_export_nwb_and_inspector(controller, make_rig, tmp_path, cli, codec, cl
     assert any("sex" in i.message.lower() for i in subject_issues)
     assert any("species" in i.message.lower() for i in subject_issues)
     codec_issues = [i for i in issues if "codec" in i.message.lower()]
-    assert len(codec_issues) == (0 if clean else 1), issues
+    if clean:
+        assert not codec_issues, issues
+    else:
+        assert len(codec_issues) <= 1, issues
     assert len(issues) == len(subject_issues) + len(codec_issues), issues
     from pynwb import NWBHDF5IO
     with NWBHDF5IO(str(tmp_path / "x.nwb"), "r") as io:
@@ -118,6 +122,12 @@ def test_export_nwb_and_inspector(controller, make_rig, tmp_path, cli, codec, cl
         series = next(iter(nwb.acquisition.values()))
         assert series.format == "external"
         assert len(series.timestamps) == r.summary["frames"]["recorded"]
+        import av
+
+        video = tmp_path / Path(series.external_file[0])
+        with av.open(str(video)) as container:
+            codec_name = container.streams.video[0].codec_context.codec.canonical_name
+        assert codec_name == {"H264": "h264", "FFV1": "ffv1", "H265": "hevc"}[codec]
 
 
 def test_export_nwb_archive_transcodes_hevc(controller, make_rig, tmp_path, cli):

@@ -13,5 +13,6 @@ camrec carries the recording's subject ID into NWB. Camera profiles do not
 contain subject age, sex or species, so camrec leaves those fields empty.
 NWB Inspector will report them as missing. Add those details from the
 experiment's verified records before submitting the file to an archive.
-H.265 video also produces an Inspector codec finding unless `--archive`
-is used. The exporter does not invent scientific metadata to clear findings.
+H.265 is outside the Inspector's documented recommended codec set; some
+Inspector releases do not check video codecs. Use `--archive` for an H.264
+copy. The exporter does not invent scientific metadata to clear findings.
