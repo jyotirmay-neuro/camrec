@@ -277,6 +277,10 @@ class Session:
         if self.closed:
             return
         self.stop_all(reason)
+        for cam in self.cameras.values():
+            cancel = getattr(cam, "_schedule_cancel", None)
+            if cancel is not None:
+                cancel.set()
         deadline = None if timeout is None else time.monotonic() + timeout
         for rec in self.recordings():
             left = None if deadline is None else max(0.0, deadline - time.monotonic())

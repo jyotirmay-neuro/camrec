@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from camrec.commands import offload as command
+from camrec.tools import offload as service
 
 
 def _recording(tmp_path):
@@ -19,40 +19,42 @@ def _recording(tmp_path):
 def test_verified_copy_and_explicit_deletion(tmp_path, monkeypatch):
     source = _recording(tmp_path)
     def check(root):
-        assert root == tmp_path / "archive" / "session" / "mouse_camera"
+        assert root in (source / "mouse_camera", tmp_path / "archive" / "session" / "mouse_camera")
         assert (root / "joined.mkv").read_bytes() == b"verified video bytes"
         return {"verdicts": {"COMPLETE": "pass", "TIMING": "pass", "SYNCED": "not_applicable"}}
 
-    monkeypatch.setattr(command, "check_recording", check)
-    target = command.offload(source, tmp_path / "archive", delete_source=True)
-    assert not source.exists()
-    manifest = json.loads((target / "offload_manifest.json").read_text())
-    assert manifest["verified"] is True
-    assert "mouse_camera/joined.mkv" in manifest["files"]
+    monkeypatch.setattr(service, "check_recording", check)
+    target = service.offload(source, tmp_path / "archive", delete_source=True)
+    assert not (source / "mouse_camera").exists()
+    manifest = (target / "offload_manifest.sha256").read_text()
+    assert "mouse_camera/joined.mkv" in manifest
 
 
 def test_failed_destination_check_keeps_source(tmp_path, monkeypatch):
     source = _recording(tmp_path)
-    monkeypatch.setattr(command, "check_recording", lambda _root: {
-        "verdicts": {"COMPLETE": "fail", "TIMING": "pass", "SYNCED": "not_applicable"}})
-    with pytest.raises(ValueError, match="destination check failed"):
-        command.offload(source, tmp_path / "archive", delete_source=True)
+    def check(root):
+        return {"verdicts": {"COMPLETE": "pass" if root == source / "mouse_camera" else "fail",
+                             "TIMING": "pass", "SYNCED": "not_applicable"},
+                "problems": ["copied video failed"] if root != source / "mouse_camera" else []}
+    monkeypatch.setattr(service, "check_recording", check)
+    with pytest.raises(ValueError, match="copied recording did not pass checks"):
+        service.offload(source, tmp_path / "archive", delete_source=True)
     assert (source / "mouse_camera" / "joined.mkv").exists()
-    assert not (tmp_path / "archive" / "session" / "offload_manifest.json").exists()
+    assert not (tmp_path / "archive" / "session" / "offload_manifest.sha256").exists()
 
 
 def test_offload_rejects_live_recording_and_nested_target(tmp_path):
     source = _recording(tmp_path)
-    with pytest.raises(ValueError, match="outside the source tree"):
-        command.offload(source, source / "nested")
+    with pytest.raises(ValueError, match="must be separate"):
+        service.offload(source, source / "nested")
     from camrec.platform import acquire_instance_lock
 
     marker = source / "mouse_camera" / "raw_staging" / ".recording_active"
     marker.parent.mkdir()
     lock = acquire_instance_lock(marker)
     try:
-        with pytest.raises(ValueError, match="still live"):
-            command.offload(source, tmp_path / "archive")
+        with pytest.raises(ValueError, match="recording in progress"):
+            service.offload(source, tmp_path / "archive")
     finally:
         lock.release()
 

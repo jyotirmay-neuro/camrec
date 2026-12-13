@@ -17,12 +17,14 @@ import tempfile
 import threading
 from collections.abc import Mapping
 from dataclasses import asdict, is_dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from camrec.testing.specs import FakeCameraSpec, FaultPlan
 
 ENV_VAR = "CAMREC_FAKE_RIG"
+_INSTANCES: dict[str, FakeRig] = {}
 
 
 class ControlChannel:
@@ -71,6 +73,7 @@ class FakeRig:
                  sync_faults: dict | None = None,
                  primary_wiring: dict | None = None,
                  virtual_time_s: float = 0.0,
+                 wall_clock_iso: str | None = None,
                  workdir: Path | str | None = None,
                  _write: bool = True):
         self.cameras = list(cameras)
@@ -83,6 +86,8 @@ class FakeRig:
         self.sync_faults = sync_faults or {}
         self.primary_wiring = primary_wiring or {}
         self.virtual_time_s = float(virtual_time_s)
+        self.wall_clock_iso = wall_clock_iso
+        self._time_callbacks: list = []
         self.machine = _plain(machine)
         self._owns_workdir = workdir is None
         self.workdir = Path(workdir) if workdir is not None else Path(tempfile.mkdtemp(prefix="camrec-rig-"))
@@ -95,6 +100,7 @@ class FakeRig:
             self.control.path.touch()
             if disk_free_bytes is not None:
                 self.set_disk_free(disk_free_bytes)
+            _INSTANCES[str(self.path.resolve())] = self
 
     # -- description
     def to_dict(self) -> dict:
@@ -108,6 +114,7 @@ class FakeRig:
                 "sync_faults": self.sync_faults,
                 "primary_wiring": self.primary_wiring,
                 "virtual_time_s": self.virtual_time_s,
+                "wall_clock_iso": self.wall_clock_iso,
                 "machine": self.machine}
 
     def fault(self, serial: str) -> FaultPlan:
@@ -129,13 +136,14 @@ class FakeRig:
                    sync_faults=data.get("sync_faults"),
                    primary_wiring=data.get("primary_wiring"),
                    virtual_time_s=data.get("virtual_time_s", 0.0),
+                   wall_clock_iso=data.get("wall_clock_iso"),
                    workdir=path.parent, _write=False)
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> FakeRig | None:
         env = os.environ if env is None else env
         p = env.get(ENV_VAR)
-        return cls.load(p) if p else None
+        return (_INSTANCES.get(str(Path(p).resolve())) or cls.load(p)) if p else None
 
     # -- runtime control
     def inject(self, serial: str, kind: str, **params) -> None:
@@ -162,8 +170,21 @@ class FakeRig:
         if self.clock != "virtual" or seconds < 0:
             raise ValueError("virtual time can only advance on a virtual rig")
         self.virtual_time_s += float(seconds)
+        if self.wall_clock_iso is not None:
+            before = datetime.fromisoformat(self.wall_clock_iso)
+            after = before + timedelta(seconds=seconds)
+            self.wall_clock_iso = after.isoformat()
+            for callback in tuple(self._time_callbacks):
+                callback(before, after)
         self.path.write_text(json.dumps(self.to_dict(), indent=1), encoding="utf-8")
         self.inject(None, "sync_advance", seconds=self.virtual_time_s)
+
+    def set_wall_clock(self, iso: str) -> None:
+        self.wall_clock_iso = datetime.fromisoformat(iso).isoformat()
+        self.path.write_text(json.dumps(self.to_dict(), indent=1), encoding="utf-8")
+
+    def on_virtual_time(self, callback) -> None:
+        self._time_callbacks.append(callback)
 
     def schedule_line_toggles(self, serial: str, line: str, at_frames: list[int]) -> None:
         self.line_toggles.setdefault(serial, {})[line] = list(at_frames)
@@ -176,5 +197,6 @@ class FakeRig:
         os.replace(tmp, self.disk_free_path)
 
     def cleanup(self) -> None:
+        _INSTANCES.pop(str(self.path.resolve()), None)
         if self._owns_workdir:
             shutil.rmtree(self.workdir, ignore_errors=True)

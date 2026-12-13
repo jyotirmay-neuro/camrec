@@ -134,6 +134,7 @@ folder until you have checked the result.
 - [SyncLink RP2040 board and wiring](firmware/synclink-rp2040/README.md)
 - [Align video with DAQ events](docs/DAQ_ALIGNMENT.md)
 - [Export verified video to NWB](docs/NWB_EXPORT.md)
+- [Offload, schedules, and alerts](docs/OPERATIONS.md)
 - [Contributing and running tests](docs/DEVELOPMENT.md)
 - [Licence and third-party components](docs/LICENSING.md)
 

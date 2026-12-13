@@ -66,7 +66,8 @@ def test_every_contract_subcommand_is_registered():
             "doctor", "flash", "align", "export-nwb", "offload"} <= names
 
 
-def test_unimplemented_subcommand_says_so(capsys):
+def test_unimplemented_subcommand_says_so(capsys, monkeypatch):
+    monkeypatch.setitem(cli.HANDLERS, "align", "camrec.commands.missing:run")
     code = cli.main(["align", "a", "--daq", "b", "--channel", "c"])
     assert code == cli.EXIT_NOT_IMPLEMENTED
     assert "not implemented" in capsys.readouterr().err.lower()

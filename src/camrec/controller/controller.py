@@ -64,6 +64,7 @@ class Controller:
         self.sessions: list[Session] = []
         self.decisions = DecisionQueue()
         self.events: list[tuple[float, str, dict]] = []
+        self.alerts = None
         self._drivers: dict[str, base.CameraDriver] = {}
         self._library = None
         self._lock = threading.RLock()
@@ -174,6 +175,20 @@ class Controller:
         with self._lock:
             self.events.append((time.time(), kind, data))
             del self.events[:-1000]
+        if self.alerts is not None:
+            severity = str(data.get("severity", "INFO"))
+            self.alerts.submit(kind, severity, {k: v for k, v in data.items() if k != "severity"})
+
+    def configure_alerts(self, *, webhook: str, min_severity: str = "ERROR") -> None:
+        from camrec.tools.alerts import AlertService
+
+        if self.alerts is not None:
+            self.alerts.close()
+        self.alerts = AlertService(webhook, min_severity)
+
+    def flush_alerts(self) -> None:
+        if self.alerts is not None:
+            self.alerts.flush()
 
     # ------------------------------------------------------------------ lifetime
 
@@ -195,6 +210,8 @@ class Controller:
             close = getattr(drv, "close", None)
             if close is not None:
                 close()
+        if self.alerts is not None:
+            self.alerts.close()
 
     def __enter__(self) -> Controller:
         return self

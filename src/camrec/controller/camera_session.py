@@ -96,6 +96,7 @@ class RecordingConfig:
     start_stop_in: dict[str, Any] | None = None
     device_ttl_inputs: dict[str, int] = field(default_factory=dict)
     illum_pattern: str = ""
+    schedule: dict[str, str] | None = None
     settings: dict[str, Any] = field(default_factory=dict)      # camera-scope overrides
 
 
@@ -195,7 +196,8 @@ class CameraSession:
                   chunk_seconds: float | None = None, ram_buffer_bytes: int | None = None,
                   start_stop_in: dict | None = None, rotate_every: str | None = None,
                   device_ttl_inputs: dict[str, int] | None = None,
-                  illum_pattern: str | None = None, **settings: Any) -> None:
+                  illum_pattern: str | None = None,
+                  schedule: dict[str, str] | None = None, **settings: Any) -> None:
         """Set how the next recording is made. Every value is validated here (ProfileError naming the key;
         DurationTooLong above 24:00:00), so a bad value never reaches a camera."""
         if self.is_recording:
@@ -231,6 +233,14 @@ class CameraSession:
             if not illum_pattern or any(not c.isalnum() for c in illum_pattern):
                 raise ProfileError("illum_pattern: use a nonempty sequence of state letters or digits")
             cfg.illum_pattern = illum_pattern
+        if schedule is not None:
+            from camrec.tools.schedule import parse_schedule
+
+            try:
+                parse_schedule(schedule)
+            except ValueError as exc:
+                raise ProfileError(f"schedule: {exc}") from exc
+            cfg.schedule = dict(schedule)
         if pixel_format is not None:
             cfg.pixel_format = pixel_format
         if chunk_seconds is not None:
@@ -252,6 +262,10 @@ class CameraSession:
                 raise ProfileError(f"{name}: not a camera setting ({', '.join(CAMERA_SETTINGS)})")
             cfg.settings[name] = schema.validate(name, value)
         self.config = cfg
+        if schedule is not None:
+            from camrec.tools.schedule import schedule_camera
+
+            schedule_camera(self, cfg.schedule)
 
     def start(self, wait_for_trigger_s: float | None = None, start_anyway: bool = False) -> Path:
         """Open the camera and start recording; returns the recording folder once frames are being written."""
@@ -1065,7 +1079,7 @@ class Recording:
         else:
             elapsed = mono_ns - self.rec_start_mono_ns
         if elapsed + self.period_ns >= self.duration_ns - 1.0:      # 1 ns: float rounding only
-            self.request_stop("duration_reached")
+            self.request_stop("schedule" if self.cfg.schedule else "duration_reached")
 
     def _check_fixed_params(self, exposure: float | None, gain: float | None) -> None:
         ref = self._ref_params
@@ -1133,6 +1147,7 @@ class Recording:
         with self.stats_lock:
             self.stats.disconnects += 1
         log.error(f"{self.serial}: ACQUISITION LOST: {reason}")
+        self.controller.post_event("camera_lost", serial=self.serial, reason=reason, severity="ERROR")
         self._outage_from_ns = self.last_frame_mono_ns or host_ns()
         with self.record_lock:
             if self.rs.accepting:
@@ -1181,7 +1196,8 @@ class Recording:
             if self.duration_ns and self.rec_start_mono_ns is not None:
                 grace = max(2e9, 10 * self.period_ns)
                 if host_ns() - self.rec_start_mono_ns >= self.duration_ns + grace:
-                    self.request_stop("duration_reached", "host clock (camera not delivering frames)")
+                    self.request_stop("schedule" if self.cfg.schedule else "duration_reached",
+                                      "host clock (camera not delivering frames)")
                     break
             if now >= next_disk:
                 next_disk = now + 1.0
@@ -1247,6 +1263,7 @@ class Recording:
             raise TimeoutError(f"camera {self.serial}: recording not finished within {timeout} s")
         if self.result is None:
             raise CamrecError(f"camera {self.serial}: the recording failed to start: {self.error}")
+        self.controller.flush_alerts()
         return self.result
 
     def encoder_should_pause(self) -> bool:
@@ -1335,6 +1352,7 @@ class Recording:
                              not k.startswith("last_") and k != "pool_wait_max_s" else v)
                             for k, v in end_stats.items()},
             "outage_frames_estimated": outage,
+            **({"schedule": {"missed_start": False, **self.cfg.schedule}} if self.cfg.schedule else {}),
         }
 
     def snapshot(self) -> dict[str, Any]:
