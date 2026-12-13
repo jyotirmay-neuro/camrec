@@ -82,7 +82,11 @@ def test_licence_gate_accepts_current_lock(camrec):
 
 
 def test_no_vendor_binaries_in_repo():
-    bad = [p for p in REPO.rglob("*") if p.suffix.lower() in {".cti"} or "spinnaker_python" in p.name.lower()]
+    # Check publishable source, not an ignored local .venv where optional
+    # camera packages may legitimately install a test GenTL producer.
+    tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=REPO).decode().split("\0")
+    bad = [REPO / name for name in tracked if name and
+           (name.lower().endswith(".cti") or "spinnaker_python" in name.lower())]
     assert not bad, bad
 
 
