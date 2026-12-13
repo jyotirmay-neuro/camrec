@@ -101,13 +101,20 @@ def test_export_nwb_and_inspector(controller, make_rig, tmp_path, cli, codec, cl
     from nwbinspector import inspect_nwbfile
     issues = [i for i in inspect_nwbfile(nwbfile_path=str(tmp_path / "x.nwb"))
               if i.importance.name in {"CRITICAL", "BEST_PRACTICE_VIOLATION"}]
-    if clean:
-        assert issues == [], issues
-    else:
-        assert issues and all("codec" in i.message.lower() for i in issues)
+    # The recording profile knows only subject_id. The exporter must not
+    # fabricate age, sex or species just to silence NWB Inspector.
+    subject_issues = [i for i in issues if "subject" in i.message.lower()]
+    assert len(subject_issues) == 3, issues
+    assert any("age" in i.message.lower() for i in subject_issues)
+    assert any("sex" in i.message.lower() for i in subject_issues)
+    assert any("species" in i.message.lower() for i in subject_issues)
+    codec_issues = [i for i in issues if "codec" in i.message.lower()]
+    assert len(codec_issues) == (0 if clean else 1), issues
+    assert len(issues) == len(subject_issues) + len(codec_issues), issues
     from pynwb import NWBHDF5IO
     with NWBHDF5IO(str(tmp_path / "x.nwb"), "r") as io:
         nwb = io.read()
+        assert nwb.subject.subject_id == "m1"
         series = next(iter(nwb.acquisition.values()))
         assert series.format == "external"
         assert len(series.timestamps) == r.summary["frames"]["recorded"]
