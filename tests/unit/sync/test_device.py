@@ -1,10 +1,12 @@
 """Serial group wiring and device-stream durability, without physical hardware."""
 
+import csv
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from camrec.controller.group import Group
 from camrec.errors import CamrecError
 from camrec.sync.device import SerialGroupDevice, find
 from camrec.sync.host import DeviceClockReset
@@ -20,7 +22,7 @@ class Link:
         self.commands.append("HELLO")
         return Message(0, "HELLO", ("1.0", "1000000", "64", "board"))
 
-    def configure_output(self, *args):
+    def configure_output(self, *args, **kwargs):
         self.commands.append(("CFG OUT", args))
 
     def send(self, *args):
@@ -74,6 +76,73 @@ def test_serial_group_logs_received_pulses_and_enforces_explicit_feedback(tmp_pa
     assert link.commands[:4] == ["HELLO", ("CFG OUT", (2, "trigger", 30000, 50)),
                                  ("CFG IN", ("CFG", "IN", 3, "role=feedback_CAM", "edge=rising")),
                                  "ARM"]
+
+
+def test_rp2040_serial_pin_map_and_500hz_limit():
+    dev = find("serial://COM3?board=rp2040&trigger_pin=9&feedback_CAM=10&width_us=100")
+    assert isinstance(dev, SerialGroupDevice)
+    assert dev.board == "rp2040"
+    dev.link = Link()
+    dev.wire("CAM", "Line2", "Line3")
+    dev.add_ttl_input("reward", 11)
+    dev.configure(500)
+    assert dev.link.commands[-1] == ("CFG IN", ("CFG", "IN", 11, "role=ttl_reward", "edge=both"))
+    with pytest.raises(CamrecError, match="4..500"):
+        dev.configure(501)
+    with pytest.raises(CamrecError, match="already assigned"):
+        dev.add_ttl_input("duplicate", 10)
+    with pytest.raises(CamrecError, match="GP9"):
+        find("serial://COM3?board=rp2040&trigger_pin=10&feedback_CAM=11")
+    with pytest.raises(CamrecError, match="GP10"):
+        find("serial://COM3?board=rp2040&trigger_pin=9&feedback_CAM=9")
+
+
+def test_serial_closed_loop_uses_feedback_and_camera_counters(tmp_path: Path):
+    root = tmp_path / "recording"
+    root.mkdir()
+    with (root / "chunk_00000_metadata.csv").open("w", newline="") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(("pulse_index",))
+        for pulse in (0, 1, 3):
+            writer.writerow((pulse,))
+    with (tmp_path / "sync_events.csv").open("w", newline="") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(("seq", "type", "pulse_index", "t_us"))
+        writer.writerow((5, "F:CAM", 2, 1000))
+    dev = SerialGroupDevice("COM3", 2, {"CAM": 3}, 100)
+    dev.total_pulses = 5
+    group = Group.__new__(Group)
+    group.device = dev
+    group.session = SimpleNamespace(folder=tmp_path)
+    group.cameras = [SimpleNamespace(serial="CAM")]
+    summary = {"frames": {"lost_by_cause": {"transport": 1, "missed_trigger": 1}}}
+    result = SimpleNamespace(path=root, summary=summary)
+    group._audit_closed_loop([result])
+    audit = summary["audits"]["closed_loop"]
+    assert audit["missing_pulse_indices"] == [2, 4]
+    assert audit["losses"] == {"transport": 1, "exposure_overlap": 1}
+
+
+def test_serial_log_keeps_feedback_identity_and_ttl_level(tmp_path: Path):
+    class Edges(Link):
+        def __init__(self):
+            super().__init__()
+            self.lines = [Message(1, "P", ("0", "100")),
+                          Message(2, "F", ("CAM", "0", "110")),
+                          Message(3, "E", ("reward", "1", "120"))]
+
+        def stop(self):
+            self.commands.append("STOP")
+            self.lines.append(Message(4, "TOTAL", ("1",)))
+
+    dev = SerialGroupDevice("COM3", 2, {"CAM": 3}, 100, link=Edges())
+    dev.attach_log(tmp_path)
+    dev.arm()
+    dev.run(30, 0.01)
+    dev.wait_stopped()
+    rows = list(csv.DictReader((tmp_path / "sync_events.csv").open()))
+    assert any(r["type"] == "F:CAM" and r["pulse_index"] == "0" for r in rows)
+    assert any(r["type"] == "E:reward:1" and r["t_us"] == "120" for r in rows)
 
 
 def test_serial_group_refuses_to_claim_exact_counts_without_device_total(tmp_path: Path):

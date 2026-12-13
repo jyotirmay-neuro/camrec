@@ -1,0 +1,26 @@
+name = "synclink-rp2040"
+protocol_major = 1
+protocol_minor = 0
+boards = ["Raspberry Pi Pico (RP2040)"]
+
+[caps]
+max_pulse_hz = 500
+tick_hz = 1000000
+counter_bits = 64
+hw_capture_inputs = 0
+isr_inputs = 6
+feedback_inputs = 4
+ttl_inputs = 2
+signal_pins = "GP9-GP15"
+fram_cs_pins = "GP2-GP5"
+edge_res_us = 1
+baudrate = 1000000
+
+[storage]
+part = "4 x CY15B116QN-40BKXI"
+bytes = 8388608
+record_bytes = 24
+record_capacity = 349522
+required_records_60s = 210000
+
+# No verified firmware binary is shipped before board qualification.

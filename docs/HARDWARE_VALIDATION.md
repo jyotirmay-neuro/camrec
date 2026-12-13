@@ -46,15 +46,19 @@ join checks at the intended resolution, frame rate, and recording duration.
 
 ## Before using SyncLink
 
-The [AVR firmware source](../firmware/synclink-avr/README.md) is provided for
-board builders. No tested firmware binary is supplied, so `camrec flash`
-currently refuses to upload it.
+The [AVR firmware source](../firmware/synclink-avr/README.md) and
+[RP2040 firmware source](../firmware/synclink-rp2040/README.md) are provided
+for board builders. No tested firmware binary is supplied, so `camrec flash`
+currently refuses to upload either pack.
 
 - Check the camera's trigger and exposure-output voltage limits against the
   actual wiring. The external F-RAM needs a 3.3 V supply and level shifting
   when used with a 5 V AVR.
 - Measure trigger timing and pulse width through the intended 4–200 Hz range.
   Verify feedback and TTL capture with all planned inputs active.
+- For the RP2040 pack, check all four F-RAM chip IDs, cross-chip reads and
+  writes, replay capacity, and the intended 4–500 Hz range. Measure GPIO
+  interrupt latency and edge timestamp error with all six inputs active.
 - Disconnect the host serial link, reconnect it, and confirm replay of the
   retained events. Test more than 60 seconds of continuous input, a power
   interruption, and corrupt or absent F-RAM.

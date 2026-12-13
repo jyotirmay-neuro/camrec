@@ -6,11 +6,17 @@
 
 namespace synclink {
 
-constexpr uint32_t kFramBytes = 2UL * 1024UL * 1024UL;
+#ifndef SYNCLINK_FRAM_BYTES
+#define SYNCLINK_FRAM_BYTES (2UL * 1024UL * 1024UL)
+#endif
+#ifndef SYNCLINK_MAX_PULSE_HZ
+#define SYNCLINK_MAX_PULSE_HZ 200UL
+#endif
+constexpr uint32_t kFramBytes = SYNCLINK_FRAM_BYTES;
 constexpr uint32_t kHeaderBytes = 64;
 constexpr uint8_t kRecordBytes = 24;
 constexpr uint32_t kCapacity = (kFramBytes - kHeaderBytes) / kRecordBytes;
-constexpr uint32_t kMaxPulseHz = 200;
+constexpr uint32_t kMaxPulseHz = SYNCLINK_MAX_PULSE_HZ;
 constexpr uint32_t kMaxFeedback = 4;
 constexpr uint32_t kMaxTtlInputs = 2;
 constexpr uint32_t kRequiredRecords = 60UL * kMaxPulseHz *

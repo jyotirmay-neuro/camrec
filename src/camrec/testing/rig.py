@@ -68,6 +68,9 @@ class FakeRig:
     def __init__(self, cameras: list[FakeCameraSpec], faults: Mapping[str, FaultPlan] | None = None,
                  clock: str = "virtual", disk_free_bytes: int | list[int] | None = None, fake_gpu: bool = False,
                  external_pulses: dict | None = None, machine: Any = None, line_toggles: dict | None = None,
+                 sync_faults: dict | None = None,
+                 primary_wiring: dict | None = None,
+                 virtual_time_s: float = 0.0,
                  workdir: Path | str | None = None,
                  _write: bool = True):
         self.cameras = list(cameras)
@@ -77,6 +80,9 @@ class FakeRig:
         self.fake_gpu = bool(fake_gpu)
         self.external_pulses = external_pulses
         self.line_toggles = line_toggles or {}
+        self.sync_faults = sync_faults or {}
+        self.primary_wiring = primary_wiring or {}
+        self.virtual_time_s = float(virtual_time_s)
         self.machine = _plain(machine)
         self._owns_workdir = workdir is None
         self.workdir = Path(workdir) if workdir is not None else Path(tempfile.mkdtemp(prefix="camrec-rig-"))
@@ -99,6 +105,9 @@ class FakeRig:
                 "fake_gpu": self.fake_gpu,
                 "external_pulses": self.external_pulses,
                 "line_toggles": self.line_toggles,
+                "sync_faults": self.sync_faults,
+                "primary_wiring": self.primary_wiring,
+                "virtual_time_s": self.virtual_time_s,
                 "machine": self.machine}
 
     def fault(self, serial: str) -> FaultPlan:
@@ -117,6 +126,9 @@ class FakeRig:
                    clock=data.get("clock", "virtual"), disk_free_bytes=data.get("disk_free_bytes"),
                    fake_gpu=data.get("fake_gpu", False), external_pulses=data.get("external_pulses"),
                    machine=data.get("machine"), line_toggles=data.get("line_toggles"),
+                   sync_faults=data.get("sync_faults"),
+                   primary_wiring=data.get("primary_wiring"),
+                   virtual_time_s=data.get("virtual_time_s", 0.0),
                    workdir=path.parent, _write=False)
 
     @classmethod
@@ -131,9 +143,27 @@ class FakeRig:
 
     def start_external_pulses(self, rate_hz: float, max_pulses: int | None = None,
                               missing: list[int] | None = None) -> None:
-        self.external_pulses = {"rate_hz": float(rate_hz), "max_pulses": max_pulses, "missing": missing or []}
+        self.external_pulses = {"rate_hz": float(rate_hz), "max_pulses": max_pulses, "missing": missing or [],
+                                "faults": self.sync_faults}
         self.inject(None, "external_pulses", rate_hz=float(rate_hz), max_pulses=max_pulses,
-                    missing=missing or [])
+                    missing=missing or [], faults=self.sync_faults)
+
+    def schedule_fault(self, serial: str, kind: str, *, at_pulse: int, count: int = 1) -> None:
+        if kind not in ("wire_cut", "overtrigger", "usb_drop", "host_stall") or at_pulse < 0 or count < 1:
+            raise ValueError("invalid sync fault schedule")
+        self.sync_faults.setdefault(serial, []).append({"kind": kind, "at_pulse": at_pulse, "count": count})
+        self.path.write_text(json.dumps(self.to_dict(), indent=1), encoding="utf-8")
+
+    def wire_primary(self, serial: str, *, output_line: str, secondaries: dict[str, str]) -> None:
+        self.primary_wiring = {"serial": serial, "output_line": output_line, "secondaries": secondaries}
+        self.path.write_text(json.dumps(self.to_dict(), indent=1), encoding="utf-8")
+
+    def advance_virtual_time(self, seconds: float) -> None:
+        if self.clock != "virtual" or seconds < 0:
+            raise ValueError("virtual time can only advance on a virtual rig")
+        self.virtual_time_s += float(seconds)
+        self.path.write_text(json.dumps(self.to_dict(), indent=1), encoding="utf-8")
+        self.inject(None, "sync_advance", seconds=self.virtual_time_s)
 
     def schedule_line_toggles(self, serial: str, line: str, at_frames: list[int]) -> None:
         self.line_toggles.setdefault(serial, {})[line] = list(at_frames)

@@ -94,6 +94,8 @@ class RecordingConfig:
     ram_buffer_bytes: int = 0
     roles: dict[str, str] = field(default_factory=dict)
     start_stop_in: dict[str, Any] | None = None
+    device_ttl_inputs: dict[str, int] = field(default_factory=dict)
+    illum_pattern: str = ""
     settings: dict[str, Any] = field(default_factory=dict)      # camera-scope overrides
 
 
@@ -162,7 +164,7 @@ class CameraSession:
         rig = FakeRig.from_env(self.session.controller.env)
         spec = next((s for s in rig.cameras if s.serial == self.serial), None) if rig else None
         synthetic = bool(spec and spec.model in {"a2A2048-114umBAS", "a2A1920-160umBAS"}
-                         and (spec.width, spec.height) == (64, 48)
+                         and spec.width * spec.height <= 8192
                          and self.match.descriptor.source == "builtin"
                          and self.match.kind != "provisional")
         descriptor = self.match.descriptor
@@ -191,7 +193,9 @@ class CameraSession:
     def configure(self, duration: Any = _KEEP, clock: str | None = None, codec: str | None = None,
                   encoder: str | None = None, roles: dict | None = None, pixel_format: str | None = None,
                   chunk_seconds: float | None = None, ram_buffer_bytes: int | None = None,
-                  start_stop_in: dict | None = None, rotate_every: str | None = None, **settings: Any) -> None:
+                  start_stop_in: dict | None = None, rotate_every: str | None = None,
+                  device_ttl_inputs: dict[str, int] | None = None,
+                  illum_pattern: str | None = None, **settings: Any) -> None:
         """Set how the next recording is made. Every value is validated here (ProfileError naming the key;
         DurationTooLong above 24:00:00), so a bad value never reaches a camera."""
         if self.is_recording:
@@ -219,6 +223,14 @@ class CameraSession:
             if start_stop_in.get("mode") not in ("level", "edge") or not start_stop_in.get("device"):
                 raise ProfileError("start_stop_in: needs a device URL and level or edge mode")
             cfg.start_stop_in = dict(start_stop_in)
+        if device_ttl_inputs is not None:
+            if any(not name or not isinstance(pin, int) or pin < 0 for name, pin in device_ttl_inputs.items()):
+                raise ProfileError("device_ttl_inputs: each named input needs a non-negative pin number")
+            cfg.device_ttl_inputs = dict(device_ttl_inputs)
+        if illum_pattern is not None:
+            if not illum_pattern or any(not c.isalnum() for c in illum_pattern):
+                raise ProfileError("illum_pattern: use a nonempty sequence of state letters or digits")
+            cfg.illum_pattern = illum_pattern
         if pixel_format is not None:
             cfg.pixel_format = pixel_format
         if chunk_seconds is not None:
@@ -1003,7 +1015,10 @@ class Recording:
             camera_timestamp_s=(ts / self.tick_hz) if (ts is not None and self.tick_hz) else None,
             system_time_ns=system_ns, monotonic_ns=mono_ns, exposure_us=m.exposure_us, gain_db=m.gain_db,
             crc_ok=m.crc_ok, width=m.width, height=m.height, offset_x=m.offset_x, offset_y=m.offset_y,
-            pixel_format=self.pixel.name, pulse_index=m.trigger_counter if self.cfg.clock != "free-run" else None,
+            pixel_format=self.pixel.name,
+            illum_state=(self.cfg.illum_pattern[m.trigger_counter % len(self.cfg.illum_pattern)]
+                         if self.cfg.illum_pattern and m.trigger_counter is not None else ""),
+            pulse_index=m.trigger_counter if self.cfg.clock != "free-run" else None,
             line_status=m.line_status)
         with self.record_lock:
             ok = rs.accepting

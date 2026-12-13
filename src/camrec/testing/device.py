@@ -392,9 +392,13 @@ class FakeDevice:
                 self.stall(float(cmd.get("for_s", 3.0)))
             elif cmd.get("kind") == "external_pulses":
                 self.external_pulses = {"rate_hz": float(cmd["rate_hz"]), "max_pulses": cmd.get("max_pulses"),
-                                        "missing": cmd.get("missing", [])}
+                                        "missing": cmd.get("missing", []), "faults": cmd.get("faults", {})}
             elif cmd.get("kind") == "sync_arm":
                 self._pulse_slot = self._pulse_index = 0
+            elif cmd.get("kind") == "sync_advance" and self.external_pulses:
+                target = round(float(cmd["seconds"]) * float(self.external_pulses["rate_hz"]))
+                self._pulse_slot = max(self._pulse_slot, target)
+                self._pulse_index = max(self._pulse_index, target)
             elif cmd.get("kind") == "line_toggles":
                 self.line_toggles[cmd["line"]] = list(cmd["at_frames"])
 
@@ -451,6 +455,7 @@ class FakeDevice:
                 raise TimeoutException("no external trigger pulses")
             rate = float(self.external_pulses["rate_hz"])
             missing = set(self.external_pulses.get("missing", ()))
+            scheduled = self.external_pulses.get("faults", {}).get(self.spec.serial, ())
             pauses = self.external_pulses.get("pauses", ())
             while True:
                 if self.external_pulses.get("max_pulses") is not None \
@@ -463,7 +468,16 @@ class FakeDevice:
                     continue
                 pulse = self._pulse_index
                 self._pulse_index += 1
-                if pulse not in missing:
+                fault = next((f["kind"] for f in scheduled if f["at_pulse"] <= pulse <
+                              f["at_pulse"] + f["count"]), None)
+                if fault in ("usb_drop", "host_stall"):
+                    # A frame existed at the camera, then was lost on the
+                    # transport or while the host held its buffer.
+                    self._next_frame_id += 1
+                    self.dropped += 1
+                    if fault == "usb_drop":
+                        self.nodes["BsliTransferDroppedBlockCount"]._value += 1
+                if pulse not in missing and fault is None:
                     break
         f = self.faults
         with self.lock:

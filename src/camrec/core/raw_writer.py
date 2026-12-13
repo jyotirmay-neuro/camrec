@@ -321,6 +321,7 @@ class RawChunkWriter:
                 p.exposure_us, p.gain_db, p.crc_ok,
                 p.width, p.height, p.offset_x, p.offset_y, p.pixel_format,
                 c.segment, offset, md5,
+                p.illum_state,
                 "" if p.pulse_index is None else p.pulse_index,
                 "" if p.line_status is None else p.line_status,
             ])

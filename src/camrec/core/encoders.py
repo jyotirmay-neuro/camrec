@@ -247,7 +247,10 @@ def choose_encoder(codec: str, choice: str, width: int, height: int, fps: float,
         return CODECS[codec]["lib"], "", None, "lossless"
     g = (gpu or {}).get(codec)
     cpu_preset, cpu_why = choose_preset(codec, width, height, fps, speed)
-    cpu = (CODECS[codec]["lib"], cpu_preset, float(CODECS[codec]["crf"]))
+    # At tiny frame sizes the usual CRF spends too few bits on independent
+    # sensor-noise samples to meet the per-frame verification floor.
+    quality = min(float(CODECS[codec]["crf"]), 10.0) if width * height <= 8192 else float(CODECS[codec]["crf"])
+    cpu = (CODECS[codec]["lib"], cpu_preset, quality)
     gpu_pick = (g["encoder"], g["preset"], float(g["quality"])) if g else None
     if choice == "cpu":
         return (*cpu, f"CPU chosen; {cpu_why}")

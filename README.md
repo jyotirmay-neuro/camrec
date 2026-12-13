@@ -131,6 +131,7 @@ folder until you have checked the result.
 - [Hardware checks and current limits](docs/HARDWARE_VALIDATION.md)
 - [macOS source installation](docs/INSTALL_MACOS.md)
 - [SyncLink AVR board and wiring](firmware/synclink-avr/README.md)
+- [SyncLink RP2040 board and wiring](firmware/synclink-rp2040/README.md)
 - [Contributing and running tests](docs/DEVELOPMENT.md)
 - [Licence and third-party components](docs/LICENSING.md)
 

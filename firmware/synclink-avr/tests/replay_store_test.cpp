@@ -22,7 +22,8 @@ public:
 };
 
 int main() {
-    static_assert(synclink::kRequiredRecords == 84000, "capacity calculation changed");
+    static_assert(synclink::kRequiredRecords == 60UL * synclink::kMaxPulseHz * 7,
+                  "capacity calculation changed");
     static_assert(synclink::kCapacity > synclink::kRequiredRecords, "60 s not retained");
     Memory memory;
     synclink::ReplayStore store(memory);

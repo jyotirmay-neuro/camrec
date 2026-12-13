@@ -19,7 +19,7 @@ class FlashError(Exception):
 
 
 def manifest(pack: str) -> dict:
-    if pack != "synclink-avr":
+    if pack not in {"synclink-avr", "synclink-rp2040"}:
         raise FlashError(f"unknown sync pack {pack!r}")
     resource = resources.files("camrec.resources").joinpath("firmware", pack, "manifest.toml")
     return tomllib.loads(resource.read_text(encoding="utf-8"))
@@ -44,6 +44,8 @@ def flash(pack: str, port: str, firmware: Path | None = None) -> str:
     path, data = verify_firmware(pack, firmware)
     if port.startswith("sim://"):
         return f"simulated flash verified: sha256 {data['firmware']['sha256']}"
+    if pack == "synclink-rp2040":
+        raise FlashError("RP2040 upload requires a qualified firmware image and uploader")
     cli = shutil.which("arduino-cli")
     if cli is None:
         raise FlashError("arduino-cli is needed to flash the verified binary")

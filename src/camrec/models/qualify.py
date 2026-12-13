@@ -420,7 +420,7 @@ def qualify(serial: str, scope: str = "record", env: Mapping[str, str] | None = 
 
 def _qualify_sync(serial: str, env: Mapping[str, str], library, sync_device: str | None,
                   roles) -> Qualification:
-    """S1–S3 on the synthetic SyncLink rig. Physical L3 needs the bench battery and its evidence."""
+    """S1–S6 on the synthetic rig. Physical L3 still needs bench evidence."""
     from camrec.testing.sync_sim import find as find_simulated
 
     info = find_device(serial, env)
@@ -442,10 +442,14 @@ def _qualify_sync(serial: str, env: Mapping[str, str], library, sync_device: str
         dev.configure(30.0)
         handle.lock_fixed()
         handle.apply(base.ImageSettings(fps=30.0, exposure_us=1000.0))
-        handle.configure_io(base.IoConfig(roles={"trigger_in": trigger, "exposure_out": feedback},
-                                          clock="external"))
+        io_roles = {"trigger_in": trigger, "exposure_out": feedback}
+        ttl_line = dev.ttl_lines.get(serial) if "ttl_in" in q.roles else None
+        if ttl_line:
+            io_roles["ttl_in"] = ttl_line
+            dev.rig.schedule_line_toggles(serial, ttl_line, [5, 10])
+        handle.configure_io(base.IoConfig(roles=io_roles, clock="external"))
         have = handle.enable_metadata({base.MetaField.COUNTER, base.MetaField.FRAME_ID,
-                                       base.MetaField.TIMESTAMP})
+                                       base.MetaField.TIMESTAMP, base.MetaField.LINE_STATUS})
         q.tests["S3"] = "pass" if handle.raw_node("LineSource").value == "ExposureActive" else "fail"
         q.details["S3"] = "simulated exposure output configured and read back; physical feedback needs bench evidence"
         dev.arm()
@@ -468,8 +472,24 @@ def _qualify_sync(serial: str, env: Mapping[str, str], library, sync_device: str
         gaps = sum(max(0, b - a - 1) for a, b in zip(counters, counters[1:], strict=False))
         q.tests["S2"] = "pass" if gaps == 2 else "fail"
         q.details["S2"] = f"counter detected {gaps} missing simulated trigger pulses"
+        if ttl_line:
+            bit = 1 << max(0, int(ttl_line.removeprefix("Line")) - 1)
+            states = [bool((m.line_status or 0) & bit) for m in first.metas]
+            q.tests["S4"] = ("pass" if base.MetaField.LINE_STATUS in have and
+                             states[:5] == [False] * 5 and states[5:10] == [True] * 5 and
+                             states[10:15] == [False] * 5 else "fail")
+            q.details["S4"] = "TTL line transitions are present at the expected frame latches"
+            indices = [m.trigger_counter for m in first.metas]
+            q.tests["S5"] = "pass" if indices[5] == 5 and indices[10] == 10 else "fail"
+            q.details["S5"] = "TTL transitions align with SyncLink pulse indices"
+            ticks = [m.camera_ts_ticks for m in first.metas]
+            expected_tick = handle.caps.tick_hz / 30.0 if handle.caps.tick_hz else None
+            intervals = [b - a for a, b in zip(ticks, ticks[1:], strict=False)] if all(t is not None for t in ticks) else []
+            q.tests["S6"] = ("pass" if expected_tick and intervals and
+                             max(abs(delta - expected_tick) for delta in intervals) <= 1 else "fail")
+            q.details["S6"] = "camera timestamps follow the known pulse clock within one tick"
     except Exception as exc:  # noqa: BLE001 - qualification must report the failed bench step
-        for test in ("S1", "S2", "S3"):
+        for test in (("S1", "S2", "S3", "S4", "S5", "S6") if "ttl_in" in q.roles else ("S1", "S2", "S3")):
             q.tests.setdefault(test, "fail")
         q.details["S1"] = f"{type(exc).__name__}: {exc}"
     finally:

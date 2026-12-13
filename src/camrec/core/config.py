@@ -145,5 +145,5 @@ CSV_HEADER = [
     "width", "height", "offset_x", "offset_y", "pixel_format",
     "segment", "raw_byte_offset", "md5",
     # camrec additions (plan §6.5): appended so the v5.4 columns keep their positions
-    "pulse_index", "line_status",
+    "illum_state", "pulse_index", "line_status",
 ]

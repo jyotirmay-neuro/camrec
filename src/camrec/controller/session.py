@@ -137,6 +137,42 @@ class Session:
         self.groups.append(group)
         return group
 
+    def share_clock(self, serials, *, sync_device: str, rate_hz: float) -> None:
+        """Arm one SyncLink clock for independently started camera recordings."""
+        from camrec.sync.device import find as find_device
+
+        if getattr(self, "_shared_clock_device", None) is not None:
+            raise CamrecError("this session already has a running shared clock")
+        serials = tuple(serials)
+        if not serials or len(set(serials)) != len(serials):
+            raise RefusedByPreflight("shared clock needs distinct cameras")
+        device = find_device(sync_device)
+        if device is None:
+            raise CamrecError(f"no SyncLink adapter for {sync_device!r}")
+        max_rate = 500 if getattr(device, "board", "") == "rp2040" else 200
+        if not 0 < rate_hz <= max_rate:
+            raise RefusedByPreflight(f"shared clock rate must be from 0 to {max_rate} Hz")
+        hello = device.hello()
+        if hello["protocol_major"] != 1:
+            raise RefusedByPreflight("shared clock protocol major is incompatible")
+        for serial in serials:
+            cam = self.camera(serial)
+            if serial not in device.wires:
+                raise RefusedByPreflight(f"{serial}: no shared trigger wire declared")
+            trigger, feedback = device.wires[serial]
+            cam.configure(clock="sync-device", fps=rate_hz,
+                          roles={"trigger_in": trigger, "exposure_out": feedback})
+        try:
+            device.configure(rate_hz)
+            if hasattr(device, "attach_log"):
+                device.attach_log(self.folder)
+            device.arm()
+            device.run(rate_hz, 24 * 3600)
+        except BaseException:
+            device.stop()
+            raise
+        self._shared_clock_device = device
+
     # ------------------------------------------------------------------ pre-flight (Task 11)
 
     def preflight(self):
@@ -245,4 +281,8 @@ class Session:
         for rec in self.recordings():
             left = None if deadline is None else max(0.0, deadline - time.monotonic())
             rec.done.wait(left)
+        shared = getattr(self, "_shared_clock_device", None)
+        if shared is not None:
+            shared.stop()
+            self._shared_clock_device = None
         self.closed = True

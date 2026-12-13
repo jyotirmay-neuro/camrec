@@ -132,9 +132,10 @@ class SerialSyncLink:
                 return msg
         raise TimeoutError("SyncLink HELLO response was not received")
 
-    def configure_output(self, pin: int, role: str, rate_mhz: int, width_us: int) -> None:
-        if not 4_000 <= rate_mhz <= 200_000 or not 4 <= width_us <= 65_535 or width_us * rate_mhz >= 1_000_000_000:
-            raise ValueError("pulse rate or width is outside the AVR pack limit")
+    def configure_output(self, pin: int, role: str, rate_mhz: int, width_us: int,
+                         *, max_rate_mhz: int = 200_000) -> None:
+        if not 4_000 <= rate_mhz <= max_rate_mhz or not 4 <= width_us <= 65_535 or width_us * rate_mhz >= 1_000_000_000:
+            raise ValueError("pulse rate or width is outside the SyncLink pack limit")
         self.send("CFG", "OUT", pin, f"role={role}", f"rate_mhz={rate_mhz}", f"width_us={width_us}")
 
     def arm(self) -> None:

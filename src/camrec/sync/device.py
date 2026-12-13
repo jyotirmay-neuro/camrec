@@ -20,12 +20,15 @@ from camrec.sync.host import DeviceClockReset, SequenceGap, SerialSyncLink
 from camrec.testing.sync_sim import find as find_simulated
 
 
-def _pin(value: str) -> int:
+def _pin(value: str, board: str) -> int:
     try:
         pin = int(value)
     except ValueError as exc:
         raise CamrecError(f"invalid SyncLink board pin {value!r}") from exc
-    if not 2 <= pin <= 9:
+    if board == "rp2040":
+        if pin not in range(10, 16):
+            raise CamrecError(f"SyncLink RP2040 input pin GP{pin} must be in GP10..GP15")
+    elif not 2 <= pin <= 9:
         raise CamrecError(f"SyncLink AVR signal pin {pin} must be in 2..9 (D10 is F-RAM CS; D11..D13 are SPI)")
     return pin
 
@@ -43,14 +46,25 @@ def find(url: str):
     query = parse_qs(parsed.query, strict_parsing=True)
     if any(len(values) != 1 for values in query.values()):
         raise CamrecError("SyncLink pin assignments must be unique")
-    allowed = {"trigger_pin", "width_us"}
+    allowed = {"trigger_pin", "width_us", "board"}
     unknown = [key for key in query if key not in allowed and not key.startswith("feedback_")]
     if unknown:
         raise CamrecError(f"unknown SyncLink URL parameters: {', '.join(unknown)}")
     if "trigger_pin" not in query:
         raise CamrecError("serial SyncLink URL needs trigger_pin")
-    trigger = _pin(query["trigger_pin"][0])
-    feedback = {key.removeprefix("feedback_"): _pin(value[0]) for key, value in query.items()
+    board = query.get("board", ["avr"])[0].lower()
+    if board not in ("avr", "rp2040"):
+        raise CamrecError(f"unknown SyncLink board {board!r}")
+    if board == "rp2040":
+        try:
+            trigger = int(query["trigger_pin"][0])
+        except ValueError as exc:
+            raise CamrecError("SyncLink RP2040 trigger output must be GP9") from exc
+    else:
+        trigger = _pin(query["trigger_pin"][0], board)
+    if board == "rp2040" and trigger != 9:
+        raise CamrecError("SyncLink RP2040 trigger output must be GP9")
+    feedback = {key.removeprefix("feedback_"): _pin(value[0], board) for key, value in query.items()
                 if key.startswith("feedback_")}
     if not feedback or "" in feedback or len({trigger, *feedback.values()}) != len(feedback) + 1:
         raise CamrecError("each camera needs a distinct feedback pin, separate from trigger_pin")
@@ -65,20 +79,22 @@ def find(url: str):
         raise CamrecError("width_us must be an integer") from exc
     if not 4 <= width_us <= 65_535:
         raise CamrecError("width_us is outside the SyncLink pack limit")
-    return SerialGroupDevice(port, trigger, feedback, width_us)
+    return SerialGroupDevice(port, trigger, feedback, width_us, board=board)
 
 
 class SerialGroupDevice:
     """One serial port per group; logs the actual device stream to disk."""
 
     def __init__(self, port: str, trigger_pin: int, feedback_pins: dict[str, int], width_us: int,
-                 link: SerialSyncLink | None = None):
+                 link: SerialSyncLink | None = None, board: str = "avr"):
         self.port = port
         self.trigger_pin = trigger_pin
         self.feedback_pins = feedback_pins
         self.width_us = width_us
+        self.board = board
         self.link = link
         self.wires: dict[str, tuple[str, str]] = {}
+        self.ttl_inputs: dict[str, int] = {}
         self.faults: dict = {}
         self.total_pulses = 0
         self.totals_verified = False
@@ -97,6 +113,16 @@ class SerialGroupDevice:
             raise CamrecError(f"serial SyncLink URL needs feedback_{serial}=<board pin>")
         self.wires[serial] = (trigger_line, exposure_line)
 
+    def add_ttl_input(self, name: str, pin: int) -> None:
+        if not name or len(name) > 13 or not name.isascii() or not name.replace("_", "").isalnum():
+            raise CamrecError("TTL name must be 1..13 ASCII letters, digits or underscores")
+        pin = _pin(str(pin), self.board)
+        if pin == self.trigger_pin or pin in self.feedback_pins.values() or pin in self.ttl_inputs.values():
+            raise CamrecError(f"TTL pin {pin} is already assigned")
+        if len(self.ttl_inputs) >= 2:
+            raise CamrecError("SyncLink supports at most two TTL inputs")
+        self.ttl_inputs[name] = pin
+
     def hello(self) -> dict:
         if self.link is None:
             self.link = SerialSyncLink(self.port, timeout=0.25)
@@ -112,18 +138,27 @@ class SerialGroupDevice:
             raise CamrecError("SyncLink HELLO lacks protocol, clock, counter and uid")
         if reply.fields[-1] == "NOFRAM":
             raise CamrecError("SyncLink board has no recognised 16-Mbit F-RAM; outputs remain disabled")
+        if self.board == "rp2040" and not reply.fields[-1].startswith("rp2040-"):
+            raise CamrecError("SyncLink URL selects RP2040 but the connected board does not identify as RP2040")
         return {"protocol_major": int(reply.fields[0].split(".")[0]),
                 "tick_hz": int(reply.fields[1]), "counter_bits": int(reply.fields[2]),
                 "uid": reply.fields[-1]}
 
     def configure(self, rate_hz: float) -> None:
-        if not 4 <= rate_hz <= 200 or self.width_us * rate_hz >= 1_000_000:
-            raise CamrecError("synclink-avr needs 4..200 Hz and a pulse width shorter than its period")
+        max_rate = 500 if self.board == "rp2040" else 200
+        if not 4 <= rate_hz <= max_rate or self.width_us * rate_hz >= 1_000_000:
+            raise CamrecError(f"synclink-{self.board} needs 4..{max_rate} Hz and a pulse width shorter than its period")
         self._rate_hz = rate_hz
-        self.link.configure_output(self.trigger_pin, "trigger", round(rate_hz * 1000), self.width_us)
+        if self.board == "rp2040":
+            self.link.configure_output(self.trigger_pin, "trigger", round(rate_hz * 1000),
+                                       self.width_us, max_rate_mhz=500_000)
+        else:
+            self.link.configure_output(self.trigger_pin, "trigger", round(rate_hz * 1000), self.width_us)
         for serial in self.wires:
             self.link.send("CFG", "IN", self.feedback_pins[serial],
                            f"role=feedback_{serial}", "edge=rising")
+        for name, pin in self.ttl_inputs.items():
+            self.link.send("CFG", "IN", pin, f"role=ttl_{name}", "edge=both")
 
     def arm(self) -> None:
         self.link.arm()
@@ -191,6 +226,17 @@ class SerialGroupDevice:
             with open(self._log_path, "w", newline="", encoding="utf-8") as fh:
                 writer = csv.writer(fh)
                 writer.writerow(("seq", "type", "pulse_index", "t_us"))
+                def write_event(msg):
+                    if msg.kind == "F" and len(msg.fields) >= 3:
+                        writer.writerow((msg.seq, f"{msg.kind}:{msg.fields[0]}",
+                                         msg.fields[1], msg.fields[-1]))
+                    elif msg.kind == "E" and len(msg.fields) >= 3:
+                        writer.writerow((msg.seq, f"E:{msg.fields[0]}:{msg.fields[1]}",
+                                         "", msg.fields[-1]))
+                    else:
+                        writer.writerow((msg.seq, msg.kind,
+                                         msg.fields[0] if msg.fields else "",
+                                         msg.fields[-1] if msg.fields else ""))
                 last_sync = time.monotonic()
                 while not self._stop.is_set() and time.monotonic() < deadline:
                     try:
@@ -210,8 +256,7 @@ class SerialGroupDevice:
                         self.total_pulses = max(self.total_pulses, int(msg.fields[0]) + int(msg.fields[1]))
                     elif msg.kind == "LOST":
                         writer.writerow((msg.seq, "sync_log_gap", msg.fields[0], ""))
-                    writer.writerow((msg.seq, msg.kind, msg.fields[0] if msg.fields else "",
-                                     msg.fields[-1] if msg.fields else ""))
+                    write_event(msg)
                     if time.monotonic() - last_sync >= 1:
                         fh.flush()
                         os.fsync(fh.fileno())
@@ -222,7 +267,8 @@ class SerialGroupDevice:
                 self._stop_sent = True
                 # Bound the drain by the worst configured event load at 1 Mbaud.
                 # Short recordings still fail promptly if the board gives no TOTAL.
-                events = min(84_000, self._rate_hz * self._duration_s * (3 + len(self.feedback_pins)))
+                cap = 210_000 if self.board == "rp2040" else 84_000
+                events = min(cap, self._rate_hz * self._duration_s * (3 + len(self.feedback_pins)))
                 drain_s = max(2.0, min(900.0, events * 80 / 100_000 * 1.5))
                 totals_deadline = time.monotonic() + drain_s
                 while time.monotonic() < totals_deadline:
@@ -252,8 +298,7 @@ class SerialGroupDevice:
                         self.total_pulses = max(self.total_pulses, int(msg.fields[0]) + int(msg.fields[1]))
                         writer.writerow((msg.seq, msg.kind, msg.fields[0], msg.fields[-1]))
                     else:
-                        writer.writerow((msg.seq, msg.kind, msg.fields[0] if msg.fields else "",
-                                         msg.fields[-1] if msg.fields else ""))
+                        write_event(msg)
                 if not self.totals_verified:
                     raise CamrecError("SyncLink STOP returned no exact TOTAL pulse count")
         except DeviceClockReset as exc:
