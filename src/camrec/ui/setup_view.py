@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from camrec.settings import schema
+from camrec.ui.setup_tests import SetupTestsView
 
 
 class SetupView(QWidget):
@@ -96,6 +97,7 @@ class SetupView(QWidget):
         forms.addStretch()
         scroll.setWidget(content)
         layout.addWidget(scroll)
+        layout.addWidget(SetupTestsView(controller, record_view, self))
 
     def refresh_from_profile(self, record_view):
         """Show the values that will actually be used for the next recording."""

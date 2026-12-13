@@ -49,6 +49,7 @@ class CameraTile(QFrame):
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel(f"{info.vendor.title()} {info.model}  ·  {info.serial}"))
         self.status = QLabel("Ready")
+        self.status.setObjectName(f"stateChip:{info.serial}")
         layout.addWidget(self.status)
         self.preview = QLabel("Preview is off")
         self.preview.setObjectName(f"preview:{info.serial}")

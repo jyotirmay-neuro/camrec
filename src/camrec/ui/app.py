@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QApplication, QMainWindow, QTabWidget, QVBoxLayout
 from camrec.controller import Controller
 from camrec.ui.advanced import AdvancedView
 from camrec.ui.decision_queue import DecisionQueueView
+from camrec.ui.diagnostics import DiagnosticsView
 from camrec.ui.model_library import ModelLibraryWindow
 from camrec.ui.record_view import RecordView
 from camrec.ui.setup_view import SetupView
@@ -32,6 +33,8 @@ class MainWindow(QMainWindow):
         self.record_view.profile_loaded.connect(lambda: self.setup_view.refresh_from_profile(self.record_view))
         self.advanced_view = AdvancedView(controller, record_view=self.record_view)
         self.tabs.addTab(self.advanced_view, "Advanced")
+        self.diagnostics_view = DiagnosticsView(controller)
+        self.tabs.addTab(self.diagnostics_view, "Diagnostics")
         self.tabs.currentChanged.connect(
             lambda index: self.advanced_view.settings_panel.refresh() if index == 2 else None)
         layout.addWidget(self.tabs)
