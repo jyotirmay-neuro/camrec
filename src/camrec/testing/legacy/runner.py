@@ -117,7 +117,7 @@ def adapt_reference_ffmpeg9(encoder) -> None:
     the input Matroska packet timebase for stream copy, so the test runner
     translates that one command to millisecond packet ticks before execution.
     """
-    if getattr(encoder, "version_line", "").find("version 9.") < 0:
+    if not re.search(r"\bversion\s+n?9\.", getattr(encoder, "version_line", "")):
         return
     original = encoder._run_to_end
 

@@ -7,8 +7,25 @@ import pytest
 
 from camrec.testing import FaultPlan, RigSpec
 from camrec.testing.legacy import golden, run_v54
+from camrec.testing.legacy.runner import adapt_reference_ffmpeg9
 
 GOLDEN = Path(__file__).resolve().parents[1] / "golden" / "v54_ffv1_32x24_30f.json"
+
+
+def test_reference_adapter_accepts_linux_n9_version():
+    class Encoder:
+        version_line = "ffmpeg version n9.0.2"
+
+        def _run_to_end(self, cmd, *_args, **_kwargs):
+            return cmd
+
+    encoder = Encoder()
+    result = adapt_reference_ffmpeg9(encoder)
+    assert result is None
+    command = encoder._run_to_end(["-bsf:v", "setts=time_base=1/1000000:pts=round(PTS*33333.333333333):"
+                                  "duration=round(33333.333333333)"])
+    assert command[1].startswith("setts=pts=")
+    assert "*33.333333333" in command[1]
 
 
 def rig(**faults):
