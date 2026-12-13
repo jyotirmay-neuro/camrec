@@ -73,6 +73,8 @@ def check_recording(root: Path) -> dict[str, Any]:
         video_name = PureWindowsPath(joined_path).name if "\\" in joined_path else Path(joined_path).name
         video_ok = bool(joined.get("verified")) and bool(video_name) and (root / video_name).is_file()
         cfr = (summary.get("timing") or {}).get("cfr_ok")
+        session = read_json(root / "session.json") or {}
+        sync_mode = (session.get("clock") or {}).get("mode") == "sync-device"
     else:
         out["format"] = "v5.4"
         missing = None
@@ -81,6 +83,7 @@ def check_recording(root: Path) -> dict[str, Any]:
                 summary.get("frames_lost_unwritable") or 0)
         video_ok = bool(joined.get("file")) and (root / joined["file"]).exists()
         cfr = timing.get("cfr_ok", joined.get("constant_rate"))
+        sync_mode = False
     if not video_ok:
         problems.append("no verified joined video")
     raws = pending_raw(root)
@@ -102,7 +105,20 @@ def check_recording(root: Path) -> dict[str, Any]:
         timing_v = PASS if cfr else FAIL
         if not cfr:
             problems += list(timing.get("problems") or ["frame times are not a constant-rate grid"])
-    out["verdicts"] = {"COMPLETE": complete, "TIMING": timing_v, "SYNCED": NA}
+    synced_v = NA
+    if sync_mode:
+        audit = (summary.get("audits") or {}).get("closed_loop") or {}
+        if not audit or not (root.parent / "sync_events.csv").is_file():
+            synced_v = NOT_COUNTABLE
+            problems.append("sync pulse comparison has not been completed")
+        elif (audit.get("device_total_verified") and audit.get("pulses_sent", 0) > 0
+              and audit.get("frames_observed") == audit.get("pulses_sent")
+              and not audit.get("missing_pulse_indices") and not audit.get("losses")):
+            synced_v = PASS
+        else:
+            synced_v = FAIL
+            problems.append("camera frames do not match the verified sync pulse train")
+    out["verdicts"] = {"COMPLETE": complete, "TIMING": timing_v, "SYNCED": synced_v}
     return out
 
 

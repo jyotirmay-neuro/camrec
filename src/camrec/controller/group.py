@@ -26,7 +26,8 @@ class Compatibility:
 
 class Group:
     def __init__(self, session, serials, clock: str = "sync-device", sync_device: str | None = None,
-                 rate_hz: float = 30.0, primary: str | None = None, illum_out: dict | None = None):
+                 rate_hz: float = 30.0, primary: str | None = None, illum_out: dict | None = None,
+                 barcode: dict | None = None):
         if clock not in ("sync-device", "camera-primary"):
             raise CamrecError(f"group clock {clock!r} is not supported")
         if clock == "sync-device" and not sync_device:
@@ -39,6 +40,7 @@ class Group:
         self.clock = clock
         self.primary = primary
         self.illum_out = illum_out
+        self.barcode = barcode
         if clock == "camera-primary" and primary not in self.serials:
             raise CamrecError("camera-primary group needs a primary member")
         self.url = sync_device
@@ -75,6 +77,14 @@ class Group:
             raise RefusedByPreflight(f"the sync-device rate must be 0–{max_rate} Hz")
         if self.illum_out and isinstance(self.device, SerialGroupDevice):
             raise RefusedByPreflight("illumination output needs a qualified SyncLink firmware pack")
+        if self.barcode and isinstance(self.device, SerialGroupDevice):
+            raise RefusedByPreflight("barcode output needs a qualified SyncLink firmware pack")
+        if self.barcode:
+            from camrec.sync.barcodes import encoder
+
+            if not isinstance(self.barcode.get("output"), int):
+                raise CamrecError("barcode output needs a board pin")
+            self.device.barcode_edges = encoder(self.barcode["format"]).edges(d.total_seconds())
         expected_first = {}
         if isinstance(self.device, SerialGroupDevice):
             for cam in self.cameras:
@@ -208,6 +218,7 @@ class Group:
             self.device.stop()
         folder = Path(results[0].path).parent
         self._write_sync_log(folder)
+        self._write_barcode_log(folder)
         self._audit_closed_loop(results)
         if self.device.faults.get("reset_at_pulse") is not None:
             self.session.log_event("SYNC_DEVICE_RESET", "sync device reset during the pulse train",
@@ -216,6 +227,18 @@ class Group:
             self.session.log_event("sync_replayed", "device log lines recovered from its replay buffer",
                                    count=len(self.device.faults["drop_lines"]))
         return results
+
+    def _write_barcode_log(self, folder: Path) -> None:
+        edges = getattr(self.device, "barcode_edges", None)
+        if edges is None:
+            return
+        with open(folder / "barcode_events.csv", "w", newline="", encoding="utf-8") as fh:
+            writer = csv.writer(fh)
+            writer.writerow(("t_s", "level", "format", "pin"))
+            for t_s, level in edges:
+                writer.writerow((f"{t_s:.9f}", level, self.barcode["format"], self.barcode["output"]))
+            fh.flush()
+            os.fsync(fh.fileno())
 
     def _audit_closed_loop(self, results) -> None:
         """Compare sent pulse IDs with each camera's recorded counter IDs."""
@@ -272,7 +295,9 @@ class Group:
             if missing - explained:
                 losses["unclassified"] = len(missing - explained)
             audit = {"pulses_sent": self.device.total_pulses, "frames_observed": len(observed),
-                     "losses": losses, "missing_pulse_indices": sorted(missing)}
+                     "losses": losses, "missing_pulse_indices": sorted(missing),
+                     "device_total_verified": (
+                         self.device.totals_verified if isinstance(self.device, SerialGroupDevice) else True)}
             if isinstance(self.device, SerialGroupDevice):
                 audit["feedback_edges"] = len(feedback.get(cam.serial, ()))
                 audit["unclassified_reason"] = (

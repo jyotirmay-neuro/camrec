@@ -6,13 +6,40 @@ SyncLink host adapter, never by this class.
 
 from __future__ import annotations
 
+import csv
 from dataclasses import dataclass, field
+from pathlib import Path
 from uuid import uuid4
+
+import numpy as np
 
 from camrec.sync import synclink
 from camrec.testing.rig import FakeRig
 
 _DEVICES: dict[str, SimulatedSyncDevice] = {}
+
+
+def simulated_daq_file(device: SimulatedSyncDevice, path: str | Path, *, rate_hz: float,
+                       offset_s: float, drift_ppm: float, channels: dict) -> Path:
+    """Write sampled edge times from a shared simulated board clock."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not getattr(device, "barcode_edges", None):
+        raise ValueError("the simulated device has no barcode output")
+    if "barcode" not in channels:
+        raise ValueError("DAQ channel map needs barcode")
+    rows = [(round((offset_s + t * (1 + drift_ppm * 1e-6)) * rate_hz) / rate_hz,
+             "barcode", level) for t, level in device.barcode_edges]
+    if path.suffix.lower() == ".csv":
+        with path.open("w", newline="", encoding="utf-8") as fh:
+            writer = csv.writer(fh)
+            writer.writerow(("t_s", "channel", "level"))
+            writer.writerows(rows)
+    elif path.suffix.lower() == ".npy":
+        np.save(path, np.array(rows, dtype=[("t_s", "f8"), ("channel", "U32"), ("level", "i1")]))
+    else:
+        raise ValueError("simulated DAQ supports .csv or .npy")
+    return path
 
 
 def find(url: str) -> SimulatedSyncDevice | None:
