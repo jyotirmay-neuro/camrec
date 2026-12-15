@@ -30,8 +30,12 @@ cp "$repo/docs/EXTERNAL_SOFTWARE.md" "$stage/usr/share/doc/camrec/EXTERNAL_SOFTW
 cp "$repo/docs/LICENSING.md" "$stage/usr/share/doc/camrec/LICENSING.md"
 "$python" -m venv --copies "$bundle/runtime"
 runtime="$bundle/runtime/bin/python"
-"$runtime" -m pip install --upgrade pip
-"$runtime" -m pip install "$repo[gui,linux]"
+# Install exactly the reviewed v0.1 versions so the licence gate can pass.
+constraints="$stage/reviewed-constraints.txt"
+"$python" -c 'import json, sys; rows = json.load(open(sys.argv[1])); print("\n".join(f"{n}=={v}" for n, v, _ in rows if n != "camrec"))' \
+  "$repo/packaging/linux/reviewed_packages_v0.1.json" > "$constraints"
+"$runtime" -m pip install -c "$constraints" --upgrade pip
+"$runtime" -m pip install -c "$constraints" "$repo[gui,linux]"
 site="$("$runtime" -c 'import site; print(site.getsitepackages()[0])')"
 for notice in /usr/share/doc/python3.12/copyright /usr/share/doc/python3.12-minimal/copyright /usr/share/doc/libpython3.12-stdlib/copyright; do
   if [[ -f "$notice" ]]; then cp "$notice" "$bundle/runtime/LICENSE.txt"; break; fi
