@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>camrec</title>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="#1f4e5f"/>
+  <rect x="44" y="80" width="124" height="96" rx="18" fill="#ffffff"/>
+  <path d="M168 112 L212 88 L212 168 L168 144 Z" fill="#ffffff"/>
+  <circle cx="106" cy="128" r="30" fill="#1f4e5f"/>
+  <circle cx="106" cy="128" r="17" fill="#e5484d"/>
+</svg>

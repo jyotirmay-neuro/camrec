@@ -1,10 +1,37 @@
+<p align="center"><img src="docs/images/logo.png" alt="camrec logo" width="96"></p>
+
 # camrec
 
-camrec records behaviour video from Basler and Teledyne FLIR cameras. It writes
-frames to temporary RAW files first, checks the encoded video before clearing
-those files, and records frame losses and timing information alongside the
-video. You can use the desktop interface or run a saved recording profile from
-the command line.
+**camrec is a desktop app with windows and buttons (a GUI) for recording
+behaviour video from Basler and Teledyne FLIR cameras.** You choose cameras,
+set them up, record and check your videos with the mouse; no terminal is
+needed. It writes frames to RAW files in the recording folder first, checks the
+encoded video before clearing those files, and records frame losses and timing
+information alongside the video. A command line is also available for saved
+recording profiles and scripts.
+
+### Download camrec 0.1
+
+| Computer | Download | Then |
+| --- | --- | --- |
+| Windows 10/11 | [**camrec-0.1-setup.exe**](https://github.com/jyotirmay-neuro/camrec/releases/download/v0.1/camrec-0.1-setup.exe) | Run it, then open **camrec** from the Start menu |
+| Windows, no install rights | [Portable ZIP](https://github.com/jyotirmay-neuro/camrec/releases/download/v0.1/camrec-0.1-windows-portable.zip) | Extract the whole folder, run `START camrec.bat` |
+| Ubuntu 24.04 (amd64) | [**camrec_0.1_amd64.deb**](https://github.com/jyotirmay-neuro/camrec/releases/download/v0.1/camrec_0.1_amd64.deb) | Open it in your package installer, then start **camrec** from the applications menu |
+| macOS, other Linux | [Install from source](#install-from-a-cloned-copy) | Needs Git and Python 3.12 |
+
+All files are on the [v0.1 release page](https://github.com/jyotirmay-neuro/camrec/releases/tag/v0.1).
+
+### What it looks like
+
+The **Record** tab: each camera gets a live preview, a subject name, a
+duration and its own Record button (shown here with two simulated cameras).
+
+![camrec Record tab with two camera previews](docs/images/record-tab.png)
+
+The **Check & fix** tab checks this computer and fixes missing software with
+one button each.
+
+![camrec Check & fix tab](docs/images/check-and-fix-tab.png)
 
 **Current status:** camrec 0.1 is available for supervised evaluation. Tests
 with simulated cameras pass, but recording and synchronisation with physical
@@ -32,6 +59,14 @@ your setup before using camrec for an experiment.
 
 On Ubuntu, if the downloaded `.deb` does not open in your package installer,
 run `sudo apt install ./camrec_0.1_amd64.deb` from its download folder.
+
+**After installing, open camrec and go to the _Check & fix_ tab.** It checks
+this computer and fixes the usual gaps with one button each: _Download FFmpeg_,
+_Install Basler support_, _Install FLIR support_ and _Choose FLIR GenTL
+producer_. Every remaining problem is listed with the exact steps for your
+installation. Recordings are saved in `Documents/Camrec` in your home folder
+unless you choose another folder on the Record tab (_Change..._); avoid folders
+synced by OneDrive or Dropbox.
 
 Every route needs the camera software for the camera you connect. Basler uses
 `pypylon`; Teledyne FLIR uses Spinnaker and its GenTL producer. Binary packages

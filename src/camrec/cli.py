@@ -116,8 +116,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--scope", choices=("record", "sync"))
     p.add_argument("--sync-device")
 
-    p = subs.add_parser("doctor", help="print setup steps for this OS or SDK")
-    p.add_argument("target", choices=("linux", "flir", "basler-gentl", "macos"))
+    p = subs.add_parser("doctor", help="check a camera SDK, FFmpeg or OS setup and print exact fix steps")
+    p.add_argument("target", choices=("basler", "flir", "basler-gentl", "ffmpeg", "linux", "macos"))
     p.add_argument("--dry-run", action="store_true")
 
     p = subs.add_parser("flash", help="flash a sync device pack")

@@ -28,9 +28,9 @@ def ffmpeg_plan() -> FFmpegPlan:
     executable = configured if configured and Path(configured).is_file() else shutil.which("ffmpeg")
     if executable:
         return FFmpegPlan("system", Path(executable), "Use the installed FFmpeg executable")
-    return FFmpegPlan("upstream_download", None,
-                      "Run camrec setup-ffmpeg --download, or install FFmpeg and run "
-                      "camrec setup-ffmpeg PATH_TO_FFMPEG")
+    from camrec.install_help import ffmpeg_fix
+
+    return FFmpegPlan("upstream_download", None, ffmpeg_fix().text())
 
 
 def download_ffmpeg() -> Path:

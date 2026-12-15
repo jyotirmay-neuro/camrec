@@ -483,13 +483,17 @@ class GenTLDriver:
             try:
                 from harvesters.core import Harvester
             except ImportError as exc:
-                extra = "flir" if vendor == "flir" else "gentl"
-                raise base.DriverError(f"Harvesters is missing; install camrec[{extra}] for the {vendor} GenTL route") from exc
+                from camrec.install_help import FLIR_PACKAGES, pip_install_command
+
+                raise base.DriverError(f"the Python GenTL bridge (harvesters) is missing for {vendor} cameras. "
+                                       f"Install it with: {pip_install_command(FLIR_PACKAGES)}") from exc
             self._factory = Harvester
         self._paths = _cti_paths(self.env, vendor) if harvester is None else []
         if harvester is None and not self._paths and harvester_factory is None:
             producer = "Spinnaker" if vendor == "flir" else "Basler"
-            raise base.DriverError(f"{producer} GenTL .cti not found; set CAMREC_GENTL_CTI to its path")
+            raise base.DriverError(f"{producer} GenTL producer (.cti file) not found. Install the {producer} SDK, "
+                                   "then choose its .cti file in camrec's 'Check & fix' tab "
+                                   "or set CAMREC_GENTL_CTI to its full path")
         for path in self._paths:
             if not path.is_file() or not allowed_producer(path.name, vendor):
                 raise base.DriverError(f"{vendor} session requires its own GenTL producer: {path}")

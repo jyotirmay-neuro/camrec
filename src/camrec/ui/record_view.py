@@ -7,8 +7,8 @@ import threading
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QPoint, QRect, Qt, QTime, QTimer, Signal
-from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
+from PySide6.QtCore import QPoint, QRect, Qt, QTime, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QTimeEdit,
@@ -315,8 +316,10 @@ class CameraTile(QFrame):
             duration = None if self.mode.currentIndex() == 0 else (
                 "24:00:00" if self.full_day.isChecked() else self.duration.time().toString("HH:mm:ss")
             )
+            settings = dict(self.pending_settings)
+            rotate = settings.pop("rotate_every", "off")
             self.camera.configure(duration=duration, codec=self.pending_codec, clock=self.pending_clock,
-                                  roles=self.pending_roles, **self.pending_settings)
+                                  roles=self.pending_roles, rotate_every=rotate, **settings)
             self.camera.start()
             self.status.setText("Recording")
             self.record.setEnabled(False)
@@ -388,6 +391,8 @@ class CameraTile(QFrame):
 
 class RecordView(QWidget):
     profile_loaded = Signal()
+    cameras_changed = Signal()       # tiles were rebuilt (vendor switch, Find cameras, New session)
+    output_changed = Signal()
 
     def __init__(self, controller, parent=None):
         super().__init__(parent)
@@ -404,6 +409,7 @@ class RecordView(QWidget):
         self._group = None
         self._group_error = None
         self._group_done = threading.Event()
+        self._group_reported = False
         controls = QHBoxLayout()
         self.vendor_selector = QComboBox(self)
         self.vendor_selector.setObjectName("vendorSelector")
@@ -428,13 +434,37 @@ class RecordView(QWidget):
                        self.record_all, self.stop_all):
             controls.addWidget(widget)
         layout.addLayout(controls)
+        self.find_cameras = QPushButton("Find cameras", self)
+        self.find_cameras.setObjectName("findCamerasButton")
+        self.find_cameras.setToolTip("Look again for connected cameras (after plugging one in or installing "
+                                     "its driver)")
+        self.new_session_button = QPushButton("New session", self)
+        self.new_session_button.setObjectName("newSessionButton")
+        self.new_session_button.setToolTip("Start a fresh session folder: needed to record a group again, or "
+                                           "to switch camera vendor after recording")
+        controls.addWidget(self.find_cameras)
+        controls.addWidget(self.new_session_button)
+        folder_row = QHBoxLayout()
         self.session_folder = QLabel(f"Session folder: {controller.output_dir / self.session.name}", self)
         self.session_folder.setObjectName("sessionFolder")
-        layout.addWidget(self.session_folder)
+        self.session_folder.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.change_folder = QPushButton("Change...", self)
+        self.change_folder.setObjectName("changeOutputButton")
+        self.change_folder.setToolTip("Choose where recordings are saved; camrec remembers it")
+        self.open_folder = QPushButton("Open", self)
+        self.open_folder.setObjectName("openOutputButton")
+        folder_row.addWidget(self.session_folder, 1)
+        folder_row.addWidget(self.change_folder)
+        folder_row.addWidget(self.open_folder)
+        layout.addLayout(folder_row)
         group_row = QHBoxLayout()
         self.group_device = QLineEdit(self)
         self.group_device.setObjectName("groupDevice")
-        self.group_device.setPlaceholderText("SyncLink device URL")
+        self.group_device.setPlaceholderText("Click 'Set up...' to choose the SyncLink board and its pins")
+        self.group_device.setToolTip("SyncLink device address, filled in by 'Set up...'")
+        self.group_setup = QPushButton("Set up...", self)
+        self.group_setup.setObjectName("syncSetupButton")
+        self.group_setup.setToolTip("Choose the SyncLink board's USB port and wiring")
         self.group_rate = QDoubleSpinBox(self)
         self.group_rate.setObjectName("groupRate")
         self.group_rate.setRange(0.1, 500.0)
@@ -449,15 +479,23 @@ class RecordView(QWidget):
         self.group_stop = QPushButton("Stop group", self)
         self.group_stop.setObjectName("stopGroupButton")
         self.group_stop.setEnabled(False)
-        for widget in (QLabel("Sync device"), self.group_device, QLabel("Hz"), self.group_rate,
+        for widget in (QLabel("Sync device"), self.group_device, self.group_setup, QLabel("Hz"), self.group_rate,
                        QLabel("Duration"), self.group_duration, self.group_full_day,
                        self.group_start, self.group_stop):
             group_row.addWidget(widget)
         layout.addLayout(group_row)
-        self.group_status = QLabel("Select group cameras and their line roles in Setup", self)
+        self.group_status = QLabel("Sync group: tick 'Record in sync group' on each camera, choose its trigger "
+                                   "and exposure lines on Setup, then click 'Set up...'", self)
+        self.group_status.setWordWrap(True)
         self.group_status.setObjectName("groupStatus")
         layout.addWidget(self.group_status)
         self.group_start.clicked.connect(self._start_group)
+        self.group_setup.clicked.connect(self.setup_sync_device)
+        self.group_full_day.toggled.connect(lambda on: self.group_duration.setEnabled(not on))
+        self.find_cameras.clicked.connect(self.rescan)
+        self.new_session_button.clicked.connect(self.new_session)
+        self.change_folder.clicked.connect(self.choose_output_dir)
+        self.open_folder.clicked.connect(self.open_output_dir)
         self.group_stop.clicked.connect(self._stop_group)
         self.vendor_selector.currentIndexChanged.connect(self._switch_vendor)
         self.load_profile_button.clicked.connect(self._choose_profile)
@@ -477,7 +515,34 @@ class RecordView(QWidget):
         self.timer.timeout.connect(self.refresh)
         self.timer.start(200)
 
+    def _tile_state(self):
+        return {tile.info.serial: {"subject": tile.subject.text(), "settings": dict(tile.pending_settings),
+                                   "codec": tile.pending_codec, "clock": tile.pending_clock,
+                                   "roles": dict(tile.pending_roles), "group": tile.group_member.isChecked(),
+                                   "mode": tile.mode.currentIndex(), "duration": tile.duration.time(),
+                                   "full_day": tile.full_day.isChecked()}
+                for tile in self.tiles}
+
+    def _restore_tile_state(self, state):
+        for tile in self.tiles:
+            saved = state.get(tile.info.serial)
+            if not saved:
+                continue
+            tile.subject.setText(saved["subject"])
+            tile.pending_settings = saved["settings"]
+            tile.pending_codec = saved["codec"]
+            tile.pending_clock = saved["clock"]
+            tile.pending_roles = saved["roles"]
+            tile.mode.setCurrentIndex(saved["mode"])
+            tile.duration.setTime(saved["duration"])
+            tile.full_day.setChecked(saved["full_day"])
+            tile.group_member.setChecked(saved["group"])
+        self.profile_loaded.emit()            # Setup and Advanced show the restored values
+
     def _populate_tiles(self):
+        for dialog in list(self.popouts.values()):
+            dialog.close()
+        self.popouts.clear()
         while self.tiles_layout.count():
             item = self.tiles_layout.takeAt(0)
             widget = item.widget()
@@ -497,8 +562,18 @@ class RecordView(QWidget):
                 index = len(self.tiles) - 1
                 self.tiles_layout.addWidget(tile, index // self.tile_columns, index % self.tile_columns)
         if not self.tiles:
-            self.tiles_layout.addWidget(QLabel(f"No {self.session.vendor.title()} camera found. "
-                                               "Connect a camera, then restart camrec."), 0, 0)
+            others = sorted({info.vendor for info in self._devices if info.vendor != self.session.vendor})
+            hint = (f" A {', '.join(o.title() for o in others)} camera is connected: choose it in the camera "
+                    "maker list at the top left." if others else "")
+            empty = QLabel(f"No {self.session.vendor.title()} camera found.{hint}\n\n"
+                           "1. Connect the camera to a USB 3 port and close the maker's viewer program.\n"
+                           "2. Click 'Find cameras' above.\n"
+                           "3. Still nothing? Open the 'Check & fix' tab: it shows what is missing "
+                           "(camera driver, permissions) and installs it.")
+            empty.setObjectName("noCameraMessage")
+            empty.setWordWrap(True)
+            self.tiles_layout.addWidget(empty, 0, 0)
+        self.cameras_changed.emit()
 
     def _switch_vendor(self, index):
         vendor = self.vendor_selector.itemData(index)
@@ -508,16 +583,10 @@ class RecordView(QWidget):
             self.vendor_selector.blockSignals(True)
             self.vendor_selector.setCurrentIndex(self.vendor_selector.findData(self.session.vendor))
             self.vendor_selector.blockSignals(False)
-            self.profile_name.setText("Camera vendor is locked after recording starts")
+            self.profile_name.setText("This session already recorded: click 'New session' to switch camera maker")
             return
-        self.session = self.controller.open_session(vendor=vendor)
-        self._profile_serials = None
-        self._group = None
-        for dialog in list(self.popouts.values()):
-            dialog.close()
-        self.popouts.clear()
+        self._replace_session(vendor)
         self._populate_tiles()
-        self.session_folder.setText(f"Session folder: {self.controller.output_dir / self.session.name}")
 
     def refresh(self):
         for tile in self.tiles:
@@ -525,11 +594,123 @@ class RecordView(QWidget):
         if self.session.folder is not None:
             self.session_folder.setText(f"Session folder: {self.session.folder}")
         self.stop_all.setEnabled(any(t.camera and t.camera.is_recording for t in self.tiles))
-        self.group_stop.setEnabled(bool(self._group and not self._group_done.is_set()))
-        if self._group_done.is_set() and self._group_error is not None:
-            self.group_status.setText(f"Group failed: {self._group_error}")
-        elif self._group_done.is_set() and self._group is not None:
-            self.group_status.setText("Group finished; check each camera's verification status")
+        group_running = bool(self._group and not self._group_done.is_set())
+        self.group_stop.setEnabled(group_running)
+        busy = self.any_recording() or group_running
+        self.find_cameras.setEnabled(not busy)
+        self.new_session_button.setEnabled(not busy and (bool(self.session.cameras) or self.session.folder is not None))
+        self.change_folder.setEnabled(not busy)
+        if self._group is not None and self._group_done.is_set() and not self._group_reported:
+            self._group_reported = True
+            self.group_start.setEnabled(True)
+            if self._group_error is not None:
+                self.group_status.setText(f"Group failed: {self._group_error}")
+            else:
+                self.group_status.setText("Group finished; check each camera's verification status. "
+                                          "Click 'Start group' to record the group again (a new session "
+                                          "folder is made).")
+
+    def any_recording(self) -> bool:
+        return any(cam.is_recording for cam in self.session.cameras.values())
+
+    def _replace_session(self, vendor: str | None = None):
+        """Open a fresh session (same settings) and forget this one's cameras and group."""
+        old = self.session
+        self.session = self.controller.open_session(vendor=vendor or old.vendor)
+        for name in ("codec", "encoder", "chunk_minutes", "ram_buffer_bytes"):
+            setattr(self.session, name, getattr(old, name))
+        self._group = None
+        self._group_error = None
+        self._group_done = threading.Event()
+        self._group_reported = False
+        self.group_start.setEnabled(True)
+        self.session_folder.setText(f"Session folder: {self.controller.output_dir / self.session.name}")
+
+    def new_session(self) -> bool:
+        """Start a new session folder with the same cameras and inputs (subjects stay filled in)."""
+        if self.any_recording() or (self._group is not None and not self._group_done.is_set()):
+            self.profile_name.setText("Stop every recording before starting a new session")
+            return False
+        state = self._tile_state()
+        self.stop_previews()
+        self._replace_session()
+        self._populate_tiles()
+        self._restore_tile_state(state)
+        self.profile_name.setText("New session ready")
+        self.group_status.setText("New session: cameras are ready to record again")
+        return True
+
+    def rescan(self) -> bool:
+        """Look for cameras again, keeping what was typed for cameras that are still connected."""
+        if self.any_recording() or (self._group is not None and not self._group_done.is_set()):
+            self.profile_name.setText("Stop every recording before looking for cameras")
+            return False
+        state = self._tile_state()
+        self.stop_previews()
+        if self.session.cameras or self.session.folder is not None:
+            self._replace_session()
+        self.controller.reset_drivers()
+        self._devices = self.controller.enumerate()
+        vendors = {info.vendor for info in self._devices}
+        if not any(info.vendor == self.session.vendor for info in self._devices) and len(vendors) == 1:
+            vendor = vendors.pop()
+            index = self.vendor_selector.findData(vendor)
+            if index >= 0:
+                self._replace_session(vendor)
+                self.vendor_selector.blockSignals(True)
+                self.vendor_selector.setCurrentIndex(index)
+                self.vendor_selector.blockSignals(False)
+        self._populate_tiles()
+        self._restore_tile_state(state)
+        count = len(self.tiles)
+        self.profile_name.setText(f"Found {count} {self.session.vendor.title()} camera(s)" if count else
+                                  "No camera found; see the message below")
+        return True
+
+    def choose_output_dir(self):
+        from camrec.controller.controller import remember_output_dir
+
+        if self.any_recording():
+            self.profile_name.setText("Stop every recording before changing the folder")
+            return
+        current = self.controller.output_dir
+        path = QFileDialog.getExistingDirectory(self, "Choose where recordings are saved",
+                                                str(current if current.exists() else Path.home()))
+        if not path:
+            return
+        target = Path(path)
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+            probe = target / ".camrec_write_test"
+            probe.write_bytes(b"ok")
+            probe.unlink()
+        except OSError as exc:
+            QMessageBox.warning(self, "Folder cannot be used", f"camrec cannot write to {target}: {exc}")
+            return
+        self.controller.output_dir = target
+        try:
+            remember_output_dir(target)
+        except (OSError, ValueError) as exc:
+            self.profile_name.setText(f"Folder used now but not remembered: {exc}")
+        if self.session.cameras or self.session.folder is not None:
+            self.new_session()
+        self.session_folder.setText(f"Session folder: {target / self.session.name}")
+        self.output_changed.emit()
+
+    def open_output_dir(self):
+        folder = self.session.folder or self.controller.output_dir
+        Path(folder).mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+
+    def setup_sync_device(self):
+        from camrec.ui.sync_dialog import SyncDeviceDialog
+
+        serials = [tile.info.serial for tile in self.tiles if tile.group_member.isChecked()]
+        dialog = SyncDeviceDialog(serials, self.group_device.text().strip(), self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.group_device.setText(dialog.url())
+            self.group_status.setText(f"Sync device set: {dialog.port_name()}. Next: 'Check group setup' on the "
+                                      "Setup tab, then 'Start group'.")
 
     def _record_all(self):
         selected = [t for t in self.tiles if self._profile_serials is None
@@ -557,22 +738,39 @@ class RecordView(QWidget):
         return "24:00:00" if self.group_full_day.isChecked() else self.group_duration.time().toString("HH:mm:ss")
 
     def _start_group(self):
-        members = [tile for tile in self.tiles if tile.group_member.isChecked()]
         if self._group is not None:
-            self.group_status.setText("This group has already started in this session")
+            if not self._group_done.is_set():
+                self.group_status.setText("The group is still recording")
+                return False
+            if not self.new_session():           # record the group again in a fresh session folder
+                self.group_status.setText("Stop every recording before starting the group again")
+                return False
+        members = [tile for tile in self.tiles if tile.group_member.isChecked()]
+        if not members:
+            self.group_status.setText("Tick 'Record in sync group' on the cameras that belong to the group")
             return False
-        if not members or not self.group_device.text().strip():
-            self.group_status.setText("Select group cameras and enter a SyncLink device URL")
+        if not self.group_device.text().strip():
+            self.group_status.setText("Click 'Set up...' next to Sync device to choose the SyncLink board")
             return False
         if any(not tile.subject.text().strip() for tile in members):
             self.group_status.setText("Every group camera needs a subject ID")
             return False
         if any(tile.camera is not None for tile in members):
-            self.group_status.setText("A selected camera is already in this session")
+            self.group_status.setText("A group camera already recorded in this session: click 'New session' first")
             return False
-        if any(not tile.pending_roles.get("trigger_in") or not tile.pending_roles.get("exposure_out")
-               for tile in members):
-            self.group_status.setText("Set trigger in and exposure out lines for every group camera in Setup")
+        missing = [tile.info.serial for tile in members if not tile.pending_roles.get("trigger_in")
+                   or not tile.pending_roles.get("exposure_out")]
+        if missing:
+            self.group_status.setText("Choose 'Trigger In' and 'Exposure Out' lines on the Setup tab for: "
+                                      + ", ".join(missing))
+            return False
+        from camrec.ui.setup_tests import group_problems
+
+        problems, _notes = group_problems(self.controller, self)
+        if problems:
+            self.group_status.setText("Group not started: " + problems[0] +
+                                      (f" (and {len(problems) - 1} more: see 'Check group setup' on Setup)"
+                                       if len(problems) > 1 else ""))
             return False
         group = None
         try:
@@ -582,6 +780,7 @@ class RecordView(QWidget):
                 tile.camera = camera
                 tile.subject.setReadOnly(True)
                 settings = dict(tile.pending_settings)
+                settings.pop("rotate_every", None)          # group members record one file
                 settings["fps"] = self.group_rate.value()
                 camera.configure(duration=self._group_duration_value(), codec=tile.pending_codec,
                                  clock="sync-device", roles=tile.pending_roles, **settings)
@@ -590,6 +789,7 @@ class RecordView(QWidget):
                                               rate_hz=self.group_rate.value())
             group.start(duration=self._group_duration_value())
             self._group = group
+            self._group_reported = False
             self.group_status.setText("Group recording")
             self.group_start.setEnabled(False)
             for tile in members:
@@ -662,7 +862,7 @@ class RecordView(QWidget):
         path = self.profile_selector.itemData(index)
         if isinstance(path, str) and path.startswith("starter:"):
             if self.session.cameras or self.session.folder is not None:
-                self.profile_name.setText("Presets are locked after the first camera starts")
+                self.profile_name.setText("Presets are locked after recording starts: click 'New session' first")
                 return
             codec = path.split(":", 1)[1]
             self.session.codec = codec
@@ -680,7 +880,7 @@ class RecordView(QWidget):
     def load_profile(self, path: Path):
         """Apply a complete profile while the session is still idle."""
         if self.session.cameras or self.session.folder is not None:
-            self.profile_name.setText("Profiles are locked after the first camera starts")
+            self.profile_name.setText("Profiles are locked after recording starts: click 'New session' first")
             return False
         try:
             profile = load_profile(path)
@@ -725,6 +925,8 @@ class RecordView(QWidget):
                 tile = known[camera.serial]
                 tile.subject.setText(camera.subject_id)
                 tile.pending_settings = dict(camera.settings)
+                if camera.rotate_every and camera.rotate_every != "off":
+                    tile.pending_settings["rotate_every"] = camera.rotate_every
                 tile.pending_clock = camera.clock
                 tile.pending_roles = dict(camera.roles)
                 if camera.duration is None:
@@ -762,7 +964,7 @@ class RecordView(QWidget):
 
     def _save_profile(self):
         if self.session.cameras or self.session.folder is not None:
-            self.profile_name.setText("Profiles are locked after the first camera starts")
+            self.profile_name.setText("Profiles are locked after recording starts: click 'New session' first")
             return
         (config_dir() / "profiles").mkdir(parents=True, exist_ok=True)
         path, _filter = QFileDialog.getSaveFileName(self, "Save experiment profile",
@@ -779,7 +981,10 @@ class RecordView(QWidget):
                 duration = None if tile.mode.currentIndex() == 0 else (
                     "24:00:00" if tile.full_day.isChecked() else tile.duration.time().toString("HH:mm:ss"))
                 cameras.append(CameraConfig(tile.info.serial, subject, schema.parse_duration(duration or "free"),
-                                            clock=tile.pending_clock, settings=dict(tile.pending_settings),
+                                            clock=tile.pending_clock,
+                                            rotate_every=tile.pending_settings.get("rotate_every", "off"),
+                                            settings={k: v for k, v in tile.pending_settings.items()
+                                                      if k != "rotate_every"},
                                             roles=dict(tile.pending_roles)))
             if not cameras:
                 raise ValueError("set a subject ID for at least one camera")

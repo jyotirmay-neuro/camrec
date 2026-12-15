@@ -17,12 +17,13 @@ OutputBaseFilename=camrec-0.1-setup
 Compression=lzma2
 SolidCompression=yes
 LicenseFile=..\..\LICENSE
-UninstallDisplayIcon={app}\runtime\python.exe
+UninstallDisplayIcon={app}\runtime\Lib\site-packages\camrec\ui\assets\camrec.ico
+SetupIconFile=..\..\src\camrec\ui\assets\camrec.ico
 
 [Files]
 Source: "{#AddBackslash(BundleDir)}*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
-Name: "{group}\camrec"; Filename: "{app}\START camrec.bat"
+Name: "{group}\camrec"; Filename: "{app}\START camrec.bat"; IconFilename: "{app}\runtime\Lib\site-packages\camrec\ui\assets\camrec.ico"
 Name: "{group}\Check this PC"; Filename: "{app}\CHECK this PC.bat"
 Name: "{group}\How to use camrec"; Filename: "{app}\HOW TO USE.txt"

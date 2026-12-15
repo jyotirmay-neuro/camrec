@@ -7,6 +7,17 @@ binary installers and portable copy omit an FFmpeg executable. A pip install
 may supply FFmpeg through `imageio-ffmpeg`; check it with `camrec self-check`.
 Install these on the computer that will record, then run `camrec self-check`.
 
+**Easiest route: the camrec window.** Open camrec, go to the **Check & fix** tab
+and click **Run all checks**. Select any item marked NEEDS ATTENTION or PROBLEM
+to see the exact steps for your installation. The buttons **Download FFmpeg**,
+**Choose FFmpeg...**, **Install Basler support**, **Install FLIR support** and
+**Choose FLIR GenTL producer...** do the steps below for you; **Check Basler
+cameras** and **Check FLIR cameras** run `camrec doctor basler` and
+`camrec doctor flir`. Vendor SDKs that need their own installer (Teledyne
+FLIR Spinnaker, the Basler pylon USB driver on Windows) still come from the
+camera maker. On the Ubuntu installer, packages are installed by an
+administrator: the tab shows the `sudo` command to paste into a terminal.
+
 ## Basler camera
 
 Install Basler's `pypylon` package for your operating system and Python version.

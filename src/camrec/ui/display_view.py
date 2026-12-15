@@ -42,7 +42,6 @@ class DisplayView(QWidget):
         layout.addWidget(self.state)
         layout.addStretch()
         self.camera.currentIndexChanged.connect(self.refresh)
-        record_view.vendor_selector.currentIndexChanged.connect(self.refresh_cameras)
         self.refresh_cameras()
 
     def _tile(self):

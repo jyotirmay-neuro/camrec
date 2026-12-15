@@ -24,8 +24,12 @@ class SetupView(QWidget):
     def __init__(self, controller, record_view, parent=None):
         super().__init__(parent)
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("Recording settings are separate for each camera below. "
-                                "Group members use the one frame rate set in Record."))
+        intro = QLabel("Recording settings are separate for each camera below and apply to its next recording. "
+                       "Sync group members use the one frame rate set on the Record tab; for them choose "
+                       "'Trigger In' (wired from the SyncLink trigger output) and 'Exposure Out' (wired to the "
+                       "camera's SyncLink feedback pin).")
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
         scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
         content = QWidget(scroll)
@@ -74,11 +78,15 @@ class SetupView(QWidget):
             form.addRow("ROI", roi)
             form.addRow("", roi_status)
             fields["roi"] = roi
-            tile.roi_changed.connect(lambda _serial, value, field=roi, status=roi_status:
-                                     self._show_roi_selection(field, status, value))
+            self.roi_status = getattr(self, "roi_status", {})
+            self.roi_status[info.serial] = roi_status
+            tile.roi_changed.connect(self._roi_selected)
 
             clock = QComboBox(box)
             clock.addItems(("free-run", "external"))
+            clock.setToolTip("free-run: the camera times itself. external: each frame waits for a pulse on "
+                             "its 'Trigger In' line (choose it below). Sync group members are set "
+                             "automatically.")
             clock.currentTextChanged.connect(lambda value, t=tile: setattr(t, "pending_clock", value))
             form.addRow("Frame clock", clock)
             fields["clock"] = clock
@@ -91,17 +99,23 @@ class SetupView(QWidget):
                     if role in line.get("allowed_roles", ()):  # descriptor controls eligible line names
                         selector.addItem(line["name"], line["name"])
                 selector.currentIndexChanged.connect(
-                    lambda _index, t=tile, r=role, s=selector: self._set_role(t, r, s.currentData()))
+                    lambda _index, t=tile, r=role, s=selector: self._role_chosen(t, r, s.currentData()))
                 form.addRow(role.replace("_", " ").title(), selector)
                 fields[role] = selector
+            role_status = QLabel("", box)
+            role_status.setObjectName(f"setup:roleStatus:{info.serial}")
+            role_status.setWordWrap(True)
+            role_status.setStyleSheet("color: #ffb74d")
+            form.addRow("", role_status)
+            fields["role_status"] = role_status
+            self.controller = controller
             forms.addWidget(box)
             self.controls[info.serial] = box
             self.fields[info.serial] = fields
-            tile.group_member.toggled.connect(lambda _value, t=tile, spin=fields["fps"]:
-                                              self._sync_group_fps(t, spin, record_view))
-            record_view.group_rate.valueChanged.connect(lambda _value, t=tile, spin=fields["fps"]:
-                                                        self._sync_group_fps(t, spin, record_view))
+            tile.group_member.toggled.connect(self._sync_all_fps)
             self._sync_group_fps(tile, fields["fps"], record_view)
+        self.record_view = record_view
+        record_view.group_rate.valueChanged.connect(self._sync_all_fps)
         forms.addStretch()
         scroll.setWidget(content)
         layout.addWidget(scroll)
@@ -124,7 +138,19 @@ class SetupView(QWidget):
                     fields[role].setCurrentIndex(max(0, index))
             finally:
                 del blockers
+            self.show_role_status(tile)
             self._sync_group_fps(tile, fields["fps"], record_view)
+
+    def _sync_all_fps(self, *_args):
+        for tile in self.record_view.tiles:
+            fields = self.fields.get(tile.info.serial)
+            if fields is not None:
+                self._sync_group_fps(tile, fields["fps"], self.record_view)
+
+    def _roi_selected(self, serial, value):
+        fields = self.fields.get(serial)
+        if fields is not None:
+            self._show_roi_selection(fields["roi"], self.roi_status[serial], value)
 
     @staticmethod
     def _sync_group_fps(tile, spin, record_view):
@@ -140,6 +166,33 @@ class SetupView(QWidget):
     def _show_roi_selection(field, status, value):
         field.setText(",".join(map(str, value)))
         status.setText("Preview crop will apply to the next recording")
+
+    def _role_chosen(self, tile, role: str, line: str):
+        self._set_role(tile, role, line)
+        self.show_role_status(tile)
+
+    def show_role_status(self, tile):
+        """Explain at once when the chosen lines will be refused at start."""
+        from camrec.controller.camera_session import check_roles
+        from camrec.errors import ProfileError
+
+        label = self.fields[tile.info.serial]["role_status"]
+        if not tile.pending_roles:
+            label.setText("")
+            return
+        try:
+            check_roles(self.controller, tile.info, self.controller.match_descriptor(tile.info),
+                        dict(tile.pending_roles))
+        except ProfileError as exc:
+            text = str(exc)
+            if "need L3 qualification" in text:
+                text = ("This camera model is not yet qualified for trigger/exposure lines (sync level L3 "
+                        "needed), so external triggering and sync groups will be refused. Set both lines to "
+                        "'None' to record it independently, or have the rig validated "
+                        "(docs/HARDWARE_VALIDATION.md).")
+            label.setText(text)
+            return
+        label.setText("")
 
     @staticmethod
     def _set_role(tile, role: str, line: str):

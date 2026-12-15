@@ -100,6 +100,26 @@ class RecordingConfig:
     settings: dict[str, Any] = field(default_factory=dict)      # camera-scope overrides
 
 
+def check_roles(controller, info: base.DeviceInfo, match, roles: dict) -> None:
+    """Raise ProfileError when `roles` (camera line → role) are not allowed for this camera and its
+    qualification. The GUI calls this as soon as a line is chosen, so the refusal is never a surprise."""
+    # The tiny built-in fake a2A is a synthetic wiring fixture. Full-size fake cameras and user
+    # descriptors still have to pass the ordinary L3/electrical gate, so tests cannot mask it.
+    from camrec.testing.rig import FakeRig
+
+    rig = FakeRig.from_env(controller.env)
+    spec = next((s for s in rig.cameras if s.serial == info.serial), None) if rig else None
+    synthetic = bool(spec and spec.model in {"a2A2048-114umBAS", "a2A1920-160umBAS"}
+                     and spec.width * spec.height <= 8192
+                     and match.descriptor.source == "builtin"
+                     and match.kind != "provisional")
+    descriptor = match.descriptor
+    if synthetic and not descriptor.get("io.lines"):
+        from camrec.models import load
+        descriptor = load("basler/a2A2048-114umBAS")
+    validate_io_roles(roles, descriptor, match.level("sync"), synthetic=synthetic)
+
+
 class CameraSession:
     """A camera added to a session: configure, then start/stop recordings of it."""
 
@@ -158,21 +178,7 @@ class CameraSession:
         return self.match.level(scope)
 
     def _check_roles(self, roles: dict) -> None:
-        # The tiny built-in fake a2A is a synthetic wiring fixture. Full-size fake cameras and user
-        # descriptors still have to pass the ordinary L3/electrical gate, so tests cannot mask it.
-        from camrec.testing.rig import FakeRig
-
-        rig = FakeRig.from_env(self.session.controller.env)
-        spec = next((s for s in rig.cameras if s.serial == self.serial), None) if rig else None
-        synthetic = bool(spec and spec.model in {"a2A2048-114umBAS", "a2A1920-160umBAS"}
-                         and spec.width * spec.height <= 8192
-                         and self.match.descriptor.source == "builtin"
-                         and self.match.kind != "provisional")
-        descriptor = self.match.descriptor
-        if synthetic and not descriptor.get("io.lines"):
-            from camrec.models import load
-            descriptor = load("basler/a2A2048-114umBAS")
-        validate_io_roles(roles, descriptor, self.descriptor_level("sync"), synthetic=synthetic)
+        check_roles(self.session.controller, self.info, self.match, roles)
 
     def __repr__(self) -> str:
         return f"<CameraSession {self.serial} subject={self.subject_id!r} state={self.state}>"
@@ -431,7 +437,9 @@ class Recording:
         ctl, info, cfg = self.controller, self.info, self.cfg
         encoder_service = ctl.encoder
         if encoder_service is None:
-            raise CamrecError("recording needs ffmpeg, and it was not found (PATH, or the imageio-ffmpeg package)")
+            from camrec.install_help import ffmpeg_fix
+
+            raise CamrecError(ffmpeg_fix().text())
 
         self._camera_lock = acquire_instance_lock(ctl.camera_lock_path(info))
         if self._camera_lock is None:

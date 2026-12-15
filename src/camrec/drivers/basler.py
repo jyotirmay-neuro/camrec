@@ -66,7 +66,10 @@ def _import_pylon() -> ModuleType:
     try:
         from pypylon import pylon
     except ImportError as exc:  # the optional extra: pip install camrec[basler]
-        raise base.DriverError(f"pypylon is not installed ({exc}); install camrec[basler]") from exc
+        from camrec.install_help import BASLER_PACKAGES, pip_install_command
+
+        raise base.DriverError(f"Basler support: pypylon is not installed. Install it with: "
+                               f"{pip_install_command(BASLER_PACKAGES)}") from exc
     return pylon
 
 

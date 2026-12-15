@@ -31,7 +31,7 @@ def test_diagnostics_view_gauges(window):
 def test_setup_test_buttons(window):
     from PySide6.QtWidgets import QPushButton
     names = {b.objectName() for b in window.findChildren(QPushButton)}
-    for t in ("testPulses", "testTtlInputs", "testExposureFeedback", "testSecondaryFollows"):
+    for t in ("checkGroupSetup", "testSyncDevice"):
         assert any(n.startswith(t) for n in names), t
 
 

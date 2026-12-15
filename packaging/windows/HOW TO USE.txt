@@ -2,9 +2,15 @@ camrec 0.1 - Windows evaluation copy
 
 1. Keep this folder together. START camrec.bat opens the recorder and a
    linked terminal. DO NOT CLOSE THAT TERMINAL while camrec is running.
-2. Before your first recording, run CHECK this PC.bat. It checks FFmpeg,
-   connected cameras, available memory, disk space, and system services.
-3. Install the driver for your camera. Open PowerShell in this folder.
+2. Before your first recording, open camrec and click the "Check & fix"
+   tab, then "Run all checks". It checks FFmpeg, camera drivers, connected
+   cameras, memory and disk space, and shows the exact fix for each problem.
+   Its buttons download FFmpeg and install Basler or FLIR camera support
+   for you. (CHECK this PC.bat runs the same checks in a terminal.)
+   Recordings are saved in Documents\Camrec unless you choose another folder
+   on the Record tab. If camrec or the PC stops during a recording, the RAW
+   video stays there; finish it on the "Recordings" tab.
+3. To install camera support by hand instead, open PowerShell in this folder.
    For Basler, run:
 
    .\runtime\python.exe -m pip install --target runtime\Lib\site-packages pypylon

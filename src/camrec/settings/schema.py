@@ -65,7 +65,7 @@ SETTINGS: tuple[Setting, ...] = (
     _s("rotate_every", "str", "off", "Start a new file every N hours ('6h') or at a time ('at 07:00'); 'off' = one file.",
        scope="camera"),
     # -- session
-    _s("output_dir", "path", "", "Folder where sessions are written; empty = the user's video folder.",
+    _s("output_dir", "path", "", "Folder where sessions are written; empty = Documents/Camrec in the user's home folder.",
        scope="session", advanced=False),
     _s("codec", "enum", c.DEFAULT_CODEC, "Video format: H265 (small), H264 (plays everywhere), FFV1 (bit-exact).",
        choices=("H265", "H264", "FFV1"), scope="session", advanced=False),

@@ -34,8 +34,47 @@ from camrec.platform.compat import available_ram_bytes
 
 
 def default_output_dir() -> Path:
+    """Where sessions go unless the user chose a folder: ~/Documents/Camrec on every OS.
+
+    It is a normal, persistent user folder (never a temporary one), so RAW chunks that are waiting for
+    encoding survive a crash or restart until camrec finishes them or the user discards them.
+    """
     import platformdirs
-    return Path(platformdirs.user_videos_dir()) / "camrec"
+    try:
+        documents = Path(platformdirs.user_documents_dir())
+    except Exception:  # noqa: BLE001 - a broken desktop configuration falls back to the home folder
+        documents = Path.home() / "Documents"
+    if not str(documents).strip() or documents == Path(".") or is_cloud_synced(documents):
+        # OneDrive often redirects Documents; its sync and "free up space" must never touch RAW video,
+        # so use the local ~/Documents instead.
+        documents = Path.home() / "Documents"
+    return documents / "Camrec"
+
+
+CLOUD_FOLDERS = ("onedrive", "dropbox", "google drive", "googledrive", "icloud", "icloud drive", "box")
+
+
+def is_cloud_synced(path: Path | str) -> bool:
+    """True when `path` lies inside a known cloud-sync folder (OneDrive, Dropbox, Google Drive, iCloud)."""
+    return any(part.lower().split(" - ")[0] in CLOUD_FOLDERS or part.lower().startswith("onedrive")
+               for part in Path(path).parts)
+
+
+def saved_output_dir() -> Path:
+    """The folder chosen in the GUI (or `camrec settings`), else the default."""
+    try:
+        from camrec.settings import store
+        value = store.load().get("output_dir")
+    except Exception:  # noqa: BLE001 - an unreadable settings file never blocks recording
+        value = ""
+    return Path(value).expanduser() if value else default_output_dir()
+
+
+def remember_output_dir(path: Path | str) -> None:
+    from camrec.settings import store
+    settings = store.load()
+    settings.set("output_dir", str(Path(path)))
+    store.save(settings)
 
 
 NATIVE_VENDORS = ("basler", "flir")
@@ -58,7 +97,7 @@ def enumerate_devices(env: Mapping[str, str], driver=None) -> list[base.DeviceIn
 class Controller:
     def __init__(self, output_dir: Path | str | None = None, env: Mapping[str, str] | None = None,
                  mixed_ask_timeout_s: float = C.MIXED_ASK_TIMEOUT_S):
-        self.output_dir = Path(output_dir) if output_dir is not None else default_output_dir()
+        self.output_dir = Path(output_dir) if output_dir is not None else saved_output_dir()
         self.env: dict[str, str] = {**os.environ, **(env or {})}
         self.mixed_ask_timeout_s = mixed_ask_timeout_s
         self.sessions: list[Session] = []
@@ -69,14 +108,41 @@ class Controller:
         self._library = None
         self._lock = threading.RLock()
         self.closed = False
-        self.tools = detect_ffmpeg_tools()
+        self.tools: dict = {}
         self.encoder: EncodeService | None = None
-        if self.tools.get("ffmpeg"):
-            self.encoder = EncodeService(self.tools, pause_fn=self._encoder_should_pause,
-                                         ask_mixed=self._ask_mixed, ask_mixed_nowait=self._ask_mixed_nowait,
-                                         post_event=self.post_event)
-        else:
-            log.error("ffmpeg not found: recordings cannot be encoded (install imageio-ffmpeg or put ffmpeg on PATH)")
+        self.reload_tools()
+
+    def reload_tools(self) -> bool:
+        """Find FFmpeg again (after the user installed or chose it) and start the encoder if it was missing.
+
+        Returns True when an encoder is available."""
+        with self._lock:
+            if self.encoder is not None:
+                return True
+            self.tools = detect_ffmpeg_tools()
+            if self.tools.get("ffmpeg"):
+                self.encoder = EncodeService(self.tools, pause_fn=self._encoder_should_pause,
+                                             ask_mixed=self._ask_mixed, ask_mixed_nowait=self._ask_mixed_nowait,
+                                             post_event=self.post_event)
+                return True
+        from camrec.install_help import ffmpeg_fix
+
+        log.error(ffmpeg_fix().text())
+        return False
+
+    def reset_drivers(self) -> None:
+        """Forget cached camera drivers so the next scan sees newly installed SDKs or plugged-in cameras."""
+        import importlib
+        importlib.invalidate_caches()
+        with self._lock:
+            old, self._drivers = self._drivers, {}
+        for drv in old.values():
+            close = getattr(drv, "close", None)
+            if close is not None:
+                try:
+                    close()
+                except Exception:  # noqa: BLE001 - a stale driver must not block a rescan
+                    pass
 
     # ------------------------------------------------------------------ drivers and devices
 

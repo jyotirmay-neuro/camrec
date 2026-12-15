@@ -62,8 +62,12 @@ class Group:
     def start(self, duration: str = "00:00:05") -> None:
         if self.started:
             raise CamrecError("group is already running")
-        if any(not row.compatible for row in self.compatibility()):
-            raise RefusedByPreflight("a camera in the group lacks sync qualification")
+        unqualified = [row for row in self.compatibility() if not row.compatible]
+        if unqualified:
+            names = ", ".join(f"{row.serial} ({row.model}, sync {row.level_sync})" for row in unqualified)
+            raise RefusedByPreflight(f"a camera in the group lacks sync qualification: {names}. A sync group "
+                                     "needs cameras qualified at sync level L3 (see HARDWARE_VALIDATION.md); "
+                                     "record them independently until then")
         if self.clock == "camera-primary":
             self._start_camera_primary(duration)
             return

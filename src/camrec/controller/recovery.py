@@ -111,6 +111,55 @@ def pending_raw(root: Path) -> list[Path]:
     return sorted([*root.glob(f"{STAGING_DIRNAME}/chunk_*.raw"), *root.glob("chunk_*.raw")])
 
 
+DISCARDED_MARKER = "RAW_DISCARDED.txt"
+
+
+def needs_recovery(root: Path) -> bool:
+    """A finished-by-crash recording: RAW still waiting for encoding, or chunks not joined yet."""
+    root = Path(root)
+    if pending_raw(root):
+        return True
+    if (root / DISCARDED_MARKER).is_file() and not any(root.glob("chunk_*.mkv")):
+        return False            # the user discarded its RAW and nothing encoded is left to join
+    return bool(join_precheck(root)[0] or (is_camrec_recording(root) and not _joined(root)))
+
+
+def unfinished(path: Path | str) -> list[Path]:
+    """Recordings under `path` that camrec must still finish (live recordings are excluded)."""
+    path = Path(path)
+    if not path.exists():
+        return []
+    return [root for root in discover(path) if not is_live(root) and needs_recovery(root)]
+
+
+def discard_raw(root: Path) -> list[Path]:
+    """Delete the RAW chunks of one stopped recording, on the user's explicit request only.
+
+    The encoded video and metadata already in the folder are kept. A live recording is never touched.
+    Returns the files removed."""
+    root = Path(root)
+    if is_live(root):
+        raise RuntimeError(f"{root.name} is still recording; its RAW data is in use")
+    removed = []
+    for raw in pending_raw(root):
+        raw.unlink()
+        removed.append(raw)
+    staging = root / STAGING_DIRNAME
+    if staging.is_dir():
+        clear_stale_marker(root)
+        try:
+            staging.rmdir()
+        except OSError:
+            pass                  # metadata CSV/info files stay for the timing report
+    from datetime import datetime
+
+    with open(root / DISCARDED_MARKER, "a", encoding="utf-8") as fh:
+        fh.write(f"{datetime.now().isoformat(timespec='seconds')}: the user discarded {len(removed)} RAW "
+                 f"chunk(s) that were never encoded: {', '.join(p.name for p in removed) or 'none'}\n")
+    log.info(f"{root}: discarded {len(removed)} RAW chunk(s) at the user's request")
+    return removed
+
+
 def _joined(root: Path) -> bool:
     return bool(((read_json(root / "recording_summary.json") or {}).get("joined") or {}).get("file"))
 
@@ -128,14 +177,16 @@ def recover(path: Path | str, mixed: str = "ask", encoder: EncodeService | None 
             say(f"live recording, not touched: {root}")
             continue
         rep.recordings.append(root)
-        if pending_raw(root) or join_precheck(root)[0] or (is_camrec_recording(root) and not _joined(root)):
+        if needs_recovery(root):
             todo.append(root)
 
     own = encoder is None
     if todo and own:
         tools = detect_ffmpeg_tools()
         if not tools.get("ffmpeg"):
-            raise RuntimeError("ffmpeg not found (PATH or the imageio-ffmpeg package)")
+            from camrec.install_help import ffmpeg_fix
+
+            raise RuntimeError(ffmpeg_fix().text())
         encoder = EncodeService(tools, mixed_policy=MIXED_POLICY.get(mixed, "keep"))
     start = encoder.snapshot() if encoder is not None else None
     try:

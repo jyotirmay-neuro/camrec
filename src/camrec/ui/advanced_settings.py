@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 from camrec.settings import schema, store
 
 SESSION_FIELDS = {"encoder", "chunk_minutes", "ram_buffer_bytes"}
-CAMERA_FIELDS = {"binning_mode"}
+CAMERA_FIELDS = {"binning_mode", "rotate_every"}
 
 
 class AdvancedSettings(QWidget):
@@ -152,6 +152,12 @@ class AdvancedSettings(QWidget):
         widget = self.widgets[setting.name]
         try:
             value = schema.validate(setting.name, self._value(widget, setting))
+            if setting.name == "rotate_every":
+                from camrec.settings.profiles import _ROTATE_RE
+
+                value = str(value).strip()
+                if not _ROTATE_RE.match(value):
+                    raise ValueError("rotate_every: use 'off', hours such as '6h', or a time such as 'at 07:00'")
             if setting.name in SESSION_FIELDS:
                 session = self.record_view.session
                 if session.cameras or session.folder is not None:
