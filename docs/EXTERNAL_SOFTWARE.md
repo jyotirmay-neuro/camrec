@@ -29,6 +29,17 @@ commands in the included `HOW TO USE.txt`. For the Ubuntu installer, run
 Confirm that the camera appears in
 Basler's own tools, then run `camrec self-check`.
 
+## PiOpsin camera
+
+A [PiOpsin](https://github.com/jyotirmay-neuro/piopsin) camera is a Raspberry
+Pi with a camera module, on the network. On the recording computer click
+**Install PiOpsin support** in **Check & fix**, or use the `piopsin` extra with
+pip (both need Git). Cameras on the same network, or connected directly to the
+computer, are found by themselves. For one behind a router enter its address
+with **Camera addresses...**. **Check PiOpsin cameras** runs
+`camrec doctor piopsin`, which also measures the network and says whether a
+camera still holds frames of an interrupted recording.
+
 ## Teledyne FLIR camera
 
 Install the Spinnaker SDK and its **GenTL producer** from Teledyne FLIR for your

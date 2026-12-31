@@ -255,6 +255,91 @@ def test_waiting_for_a_dead_camera_can_be_given_up(rig):
     assert result.summary["frames"]["recorded"] >= 50
 
 
+class Pins:
+    """The camera's GPIO header, driven by the test."""
+
+    def open(self, lines, on_edge):
+        self.on_edge = on_edge
+        return {}
+
+    def drive(self, gpio, high):
+        self.on_edge(gpio, high, time.monotonic_ns())
+
+    def write(self, gpio, high):
+        pass
+
+    def close(self):
+        pass
+
+
+def with_lines(rig, *lines):
+    pins = Pins()
+    rig.service._pins = lambda: pins
+    rig.service._set_lines(list(lines))
+    return pins
+
+
+def test_ttl_line_starts_and_stops_the_recording(rig):
+    pins = with_lines(rig, {"gpio": 17, "action": "start-stop-level"})
+    rec = rig.start(ttl_start=True)
+    time.sleep(4)
+    assert rec.state == "recording" and rec.stats.acquired == 0 and rec.stats.disconnects == 0
+    assert rec.flow().state == "waiting", "longer than the stall limit, and no camera was given up"
+    pins.drive(17, True)
+    time.sleep(1.0)
+    pins.drive(17, False)
+    result = rig.cam.wait_finished(60)
+    assert result.stop_reason == "ttl"
+    s = result.summary
+    assert s["joined"]["verified"] is True and s["frames"]["missing"] == 0
+    assert abs(s["frames"]["recorded"] - FPS) <= 2
+    ids = [int(r["frame_id"]) for r in rows(result)]
+    for frame_id, image in zip(ids, video(rig, result), strict=True):
+        assert np.array_equal(image, rig.source.pixels(frame_id))
+
+
+def test_ttl_start_without_a_line_is_explained(rig):
+    with pytest.raises(Exception, match="start and stop the recording"):
+        rig.start(ttl_start=True)
+
+
+def test_stopping_an_armed_camera_that_never_started(rig):
+    with_lines(rig, {"gpio": 17, "action": "start-stop-level"})
+    rig.start(ttl_start=True)
+    time.sleep(1.0)
+    rig.cam.stop()
+    result = rig.cam.wait_finished(60)
+    assert result.summary["frames"]["recorded"] == 0 and result.summary["frames"]["missing"] == 0
+
+
+def test_line_state_is_recorded_with_every_frame(rig):
+    pins = with_lines(rig, {"gpio": 27, "action": "event"})
+    rec = rig.start()
+    recorded(rec, 20)
+    pins.drive(27, True)
+    recorded(rec, 60)
+    rig.cam.stop()
+    states = [r["line_status"] for r in rows(rig.cam.wait_finished(60))]
+    assert states[0] == "0" and states[-1] == "1" and states == sorted(states)
+
+
+def test_line_roles_need_a_qualified_camera(rig):
+    """camrec's rule for every camera: electrical and timing roles only after a bench test."""
+    with pytest.raises(Exception, match="L3 qualification"):
+        rig.cam.configure(clock="external", roles={"trigger_in": "GPIO17"})
+
+
+def test_roles_are_written_to_the_camera(rig):
+    from camrec.drivers import base
+
+    with_lines(rig, {"gpio": 5, "action": "recording"})
+    h = rig.session.driver().open(rig.serial)
+    h.lock_fixed()
+    h.configure_io(base.IoConfig(roles={"trigger_in": "GPIO17"}))
+    assert {(line.gpio, line.action) for line in rig.service.lines.lines} == {(5, "recording"), (17, "trigger")}
+    h.close()
+
+
 def test_camera_in_use_elsewhere_is_named(rig):
     from piopsin.client import Camera
 

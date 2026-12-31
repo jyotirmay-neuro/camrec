@@ -39,6 +39,28 @@ An external pulse source can drive a qualified camera trigger input without
 camrec controlling the source. A DAQ records camrec's electrical outputs with
 its own software; camrec does not use a DAQ as the camera clock.
 
+### PiOpsin network cameras
+
+A PiOpsin camera keeps every frame in its own buffer until camrec has it. For
+such cameras camrec behaves differently in a few points:
+
+- A silent connection is not a lost camera. The tile says that the camera is
+  unreachable and keeps recording, and the frames follow when it is back.
+- **Stop**, and the end of a fixed duration, take effect at that moment on the
+  camera. The recording is finished when the frames taken before it have
+  arrived. **Stop waiting** ends it earlier and counts the missing frames.
+- Host times in the metadata are those of the capture, not of the arrival.
+- Only a restart of the camera, or half an hour without contact, starts a new
+  segment with counted losses.
+- `stream_format` chooses how frames travel. `raw` and `lossless` are exact.
+  `mjpeg` and `h264` change the image *before* camrec sees it: its comparison of
+  the finished video then refers to what arrived. The format is recorded in
+  `session.json`.
+- With `ttl_start` a line of the camera starts and stops the recording;
+  `pre_trigger_s` includes up to ten seconds from before the start.
+- The measured network speed is compared with what the settings need, and a
+  warning is logged when it is not enough.
+
 ## Video integrity and timing
 
 - Frames enter a bounded RAM pool and are written to RAW chunks before

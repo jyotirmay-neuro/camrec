@@ -65,7 +65,7 @@ if TYPE_CHECKING:
 
 POOL_MAX_SECONDS = 120.0        # the RAM pool never holds more than this much video (tiny frames, high fps)
 CAMERA_SETTINGS = ("exposure_us", "gain_db", "fps", "binning", "binning_mode", "roi", "stream_format",
-                   "stream_quality")
+                   "stream_quality", "ttl_start", "pre_trigger_s")
 DRAIN_REASONS = ("user", "ttl", "schedule", "duration_reached")     # stops that keep what a buffered camera still holds
 ENCODER_CHOICES = ("auto", "cpu", "gpu", "fakegpu")
 _KEEP = object()
@@ -480,7 +480,10 @@ class Recording:
             fps=float(s["fps"]) if s.get("fps") is not None else None,
             binning=(b, b), binning_mode=s.get("binning_mode", schema.get("binning_mode").default),
             roi=tuple(s["roi"]) if s.get("roi") else None, pixel_format=cfg.pixel_format,
-            stream_format=s.get("stream_format"), stream_quality=s.get("stream_quality")))
+            stream_format=s.get("stream_format"), stream_quality=s.get("stream_quality"),
+            ttl_start=bool(s.get("ttl_start")), pre_trigger_s=float(s.get("pre_trigger_s") or 0.0)))
+        if s.get("ttl_start") and not handle.caps.buffered:
+            raise CamrecError(f"{info.serial}: this camera cannot start a recording by its own TTL line (ttl_start)")
         for w in applied.warnings:
             log.warning(f"{info.serial}: {w}")
         try:

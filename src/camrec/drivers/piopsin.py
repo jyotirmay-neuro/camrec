@@ -75,6 +75,7 @@ class PiopsinHandle:
         self._delivered = 0
         self._streaming = False
         self._opened = False
+        self._gate, self._pre_trigger_s = False, 0.0
 
     # ------------------------------------------------------------------ configuration
 
@@ -102,6 +103,7 @@ class PiopsinHandle:
             exposure_us=settings.exposure_us, gain_db=settings.gain_db, fps=settings.fps, binning=int(settings.binning[0]),
             roi=[int(v) for v in settings.roi] if settings.roi else None, pixel_format=settings.pixel_format,
             stream_format=settings.stream_format or DEFAULT_STREAM_FORMAT, quality=settings.stream_quality or 0)
+        self._gate, self._pre_trigger_s = settings.ttl_start, settings.pre_trigger_s
         return self._apply()
 
     def _apply(self) -> base.Applied:
@@ -115,10 +117,27 @@ class PiopsinHandle:
         trigger = "off" if io.clock == "free-run" else "external"
         if trigger == "external" and not self.caps.trigger:
             raise base.DriverError(f"{self.info.model} {self.info.serial} has no trigger input")
+        self._assign_lines(io.roles)
         if trigger != self._settings.get("trigger", "off"):
             self._settings["trigger"] = trigger
             return self._apply()
         return base.Applied({"clock": io.clock, "roles": dict(io.roles)})
+
+    def _assign_lines(self, roles: dict[str, str]) -> None:
+        """Which GPIO does what is kept by the camera; a role chosen here is written there."""
+        present = {line["name"]: line for line in self._cam.device.get("line_config") or []}
+        changed = False
+        for role, name in roles.items():
+            action = {"trigger_in": "trigger", "exposure_out": "exposure"}.get(role)
+            if action is None or not name.startswith("GPIO"):
+                raise base.DriverError(f"{role} is not available on {name} of this camera")
+            if (present.get(name) or {}).get("action") != action:
+                present = {n: line for n, line in present.items() if line["action"] != action}
+                present[name] = {"gpio": int(name[4:]), "action": action}
+                changed = True
+        if changed:
+            lines = [{k: v for k, v in line.items() if k not in ("name", "direction")} for line in present.values()]
+            self._call(self._cam.set_lines, lines)
 
     def enable_metadata(self, want: set[base.MetaField]) -> set[base.MetaField]:
         self._metadata = set(want) & self.caps.metadata
@@ -136,7 +155,8 @@ class PiopsinHandle:
         self._control()
         if not self._applied:
             self.apply(base.ImageSettings())
-        self._call(self._cam.start, preview=preview)
+        self._call(self._cam.start, preview=preview, gate=self._gate and not preview,
+                   pre_trigger_s=self._pre_trigger_s)
         self._streaming = True
         self._delivered = 0
 

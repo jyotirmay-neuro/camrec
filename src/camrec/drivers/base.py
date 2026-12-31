@@ -89,6 +89,8 @@ class ImageSettings:
     pixel_format: str = "Mono8"
     stream_format: str | None = None                  # network cameras: how frames travel (None = the default)
     stream_quality: int | None = None
+    ttl_start: bool = False                           # buffered cameras: their own TTL line starts and stops recording
+    pre_trigger_s: float = 0.0                        # with ttl_start: also keep this much from before the start
 
 
 @dataclass(frozen=True)

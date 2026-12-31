@@ -123,6 +123,7 @@ particular camera, DAQ, or SyncLink board.
 | --- | --- |
 | Basler | Recording driver included; physical camera validation is pending. |
 | Teledyne FLIR USB3/GigE | Recording driver included; vendor camera software is required; physical camera validation is pending. |
+| [PiOpsin](https://github.com/jyotirmay-neuro/piopsin) network cameras (a Raspberry Pi with a camera module) | Development version only, not in 0.1. Recording driver included; tested with simulated cameras; physical camera validation is pending. |
 
 See [technical camera support](docs/TECHNICAL_DETAILS.md#recording-and-camera-control)
 for driver routes, image formats, and vendor setup. Model-specific timing and
@@ -197,7 +198,7 @@ duration = "00:05:00"
 fps = 30
 ```
 
-Use `vendor = "flir"` for a Teledyne FLIR camera. A session contains cameras
+Use `vendor = "flir"` for a Teledyne FLIR camera and `vendor = "piopsin"` for a PiOpsin camera. A session contains cameras
 from one vendor; choose the vendor in the desktop app before recording.
 
 Then run the appropriate executable for your operating system:

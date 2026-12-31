@@ -27,7 +27,7 @@ else:  # pragma: no cover - Python 3.10
 
 PROFILE_SCHEMA_VERSION = 1
 CAMERA_SETTING_KEYS = ("exposure_us", "gain_db", "fps", "binning", "binning_mode", "roi", "stream_format",
-                       "stream_quality")
+                       "stream_quality", "ttl_start", "pre_trigger_s")
 _ROTATE_RE = re.compile(r"^(off|\d+(\.\d+)?h|at \d{2}:\d{2})$")
 
 

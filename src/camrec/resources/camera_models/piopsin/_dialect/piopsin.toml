@@ -36,3 +36,31 @@ frame_rate = { present = true, enable_type = "bool" }
 [processing]
 autos_off = []
 neutral = []
+
+# Suggested pins; others can be set on the camera ("piopsin lines"). The header is not protected: more than 3.3 V, or
+# drawing more than a few milliamperes, destroys the board. TTL signals of 5 V need a level shifter or optocoupler.
+[[io.lines]]
+name = "GPIO17"
+direction = "inout"
+kind = "gpio_push_pull"
+allowed_roles = ["trigger_in", "ttl_in"]
+in = { v_low_max = 0.8, v_high_min = 2.0, v_abs_max = 3.3 }
+
+[[io.lines]]
+name = "GPIO27"
+direction = "inout"
+kind = "gpio_push_pull"
+allowed_roles = ["trigger_in", "ttl_in", "barcode_in"]
+in = { v_low_max = 0.8, v_high_min = 2.0, v_abs_max = 3.3 }
+
+[[io.lines]]
+name = "GPIO18"
+direction = "inout"
+kind = "gpio_push_pull"
+allowed_roles = ["exposure_out"]
+out = { type = "push_pull", pullup_v_max = 3.3, i_max_ma = 8.0 }
+
+[provenance]
+"io.lines.0" = { src = "datasheet", ref = "https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#gpio" }
+"io.lines.1" = { src = "datasheet", ref = "https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#gpio" }
+"io.lines.2" = { src = "datasheet", ref = "https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#gpio" }

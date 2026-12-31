@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QSignalBlocker
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
@@ -83,6 +84,13 @@ class SetupView(QWidget):
                     lambda _i, t=tile, s=stream: t.pending_settings.__setitem__("stream_format", s.currentData()))
                 form.addRow("Network stream", stream)
                 fields["stream_format"] = stream
+                ttl = QCheckBox("Record arms the camera; its TTL line starts and stops the recording", box)
+                ttl.setObjectName(f"setup:ttlStart:{info.serial}")
+                ttl.setToolTip("Set the line on the camera first, for example: piopsin lines --camera "
+                               f"{info.serial} set 17 start-stop-level")
+                ttl.toggled.connect(lambda on, t=tile: t.pending_settings.__setitem__("ttl_start", on))
+                form.addRow("TTL start", ttl)
+                fields["ttl_start"] = ttl
 
             roi = QLineEdit(box)
             roi.setPlaceholderText("Full sensor; or x,y,width,height")
@@ -147,6 +155,8 @@ class SetupView(QWidget):
                 if "stream_format" in fields:
                     fields["stream_format"].setCurrentIndex(fields["stream_format"].findData(
                         tile.pending_settings.get("stream_format", schema.get("stream_format").default)))
+                if "ttl_start" in fields:
+                    fields["ttl_start"].setChecked(bool(tile.pending_settings.get("ttl_start")))
                 roi = tile.pending_settings.get("roi")
                 fields["roi"].setText(",".join(map(str, roi)) if roi else "")
                 fields["clock"].setCurrentText(tile.pending_clock)

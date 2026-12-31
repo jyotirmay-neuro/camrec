@@ -411,7 +411,7 @@ class CameraTile(QFrame):
         if flow.state == "catching_up":
             return f"Recording; {flow.pending} frames behind, catching up"
         if flow.state == "waiting":
-            return "Recording; waiting for a trigger pulse"
+            return "Recording; waiting for a trigger pulse" if rec.stats.acquired else "Armed: waiting for the TTL signal"
         if rec.network is not None and rec.network.level == "red":
             return "Recording; the network is too slow for these settings, frames will be lost"
         return ""

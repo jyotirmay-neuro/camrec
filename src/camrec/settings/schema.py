@@ -62,6 +62,10 @@ SETTINGS: tuple[Setting, ...] = (
        choices=("raw", "lossless", "mjpeg", "h264"), scope="camera", advanced=False),
     _s("stream_quality", "int", 0, "Network cameras: JPEG quality (1-100, higher is better) or H.264 quantiser "
        "(1-51, lower is better); 0 = the camera's default.", "", 0, 100, scope="camera"),
+    _s("ttl_start", "bool", False, "PiOpsin cameras: Record arms the camera; the TTL line set to start-stop on the "
+       "camera starts and stops the recording.", scope="camera"),
+    _s("pre_trigger_s", "float", 0.0, "With ttl_start: also record this long before the start signal.", "s", 0.0, 10.0,
+       scope="camera"),
     _s("duration", "duration", c.DEFAULT_MAX_DURATION,
        "Recording length: 'free' (until STOP) or HH:MM:SS from 00:00:01 to 24:00:00.", "", "00:00:01", "24:00:00",
        scope="camera", advanced=False),

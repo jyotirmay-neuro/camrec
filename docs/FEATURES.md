@@ -9,7 +9,8 @@ a recording from a saved setup.
 - **Run several cameras at once.** Start and stop each camera independently,
   including when the cameras cover different subjects or different experiments.
   Each camera has its own subject ID and recording result.
-- **Use either of two camera brands.** camrec supports Basler and Teledyne FLIR.
+- **Use different camera brands.** camrec supports Basler, Teledyne FLIR and PiOpsin
+  network cameras (a Raspberry Pi with a camera module).
   Different models of the same brand can run in one session. Basler and FLIR
   cameras use separate sessions.
 - **Record cameras in sync.** For one experiment with multiple views, connect
