@@ -19,5 +19,5 @@ color = "to_probe"
 shutter = "rolling"
 
 [sensor]
-width_px = 4056
-height_px = 3040
+width_px = 2028                 # the whole view at video resolution; the sensor has more for stills
+height_px = 1520

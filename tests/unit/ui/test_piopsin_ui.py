@@ -37,6 +37,8 @@ def window(qtbot, monkeypatch, tmp_path, camera):
 
     monkeypatch.setattr("camrec.controller.camera_session.available_ram_bytes", lambda: 16 << 30)
     monkeypatch.setenv("CAMREC_PIOPSIN_HOSTS", f"127.0.0.1:{camera[2].port}")
+    # Other tests switch on Basler's camera emulator for the whole process; it must not be recorded here.
+    monkeypatch.setattr("camrec.vendors.NATIVE_VENDORS", ("piopsin",))
     ctl = Controller(output_dir=tmp_path / "out")
     w = create_main_window(ctl)
     qtbot.addWidget(w)

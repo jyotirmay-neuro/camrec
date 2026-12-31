@@ -19,7 +19,7 @@ scan_type = "areascan"
 tick_hz = 1.0e9
 tick_source = "node"
 timestamp_bits = 64
-latch_point = "exposure_start"
+latch_point = "unknown"         # the start of the frame as the camera system reports it; to be measured
 
 [metadata]
 frame_id_source = "chunk_frame_id"
