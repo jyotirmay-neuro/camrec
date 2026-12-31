@@ -64,7 +64,9 @@ if TYPE_CHECKING:
     from camrec.controller.session import Session
 
 POOL_MAX_SECONDS = 120.0        # the RAM pool never holds more than this much video (tiny frames, high fps)
-CAMERA_SETTINGS = ("exposure_us", "gain_db", "fps", "binning", "binning_mode", "roi")
+CAMERA_SETTINGS = ("exposure_us", "gain_db", "fps", "binning", "binning_mode", "roi", "stream_format",
+                   "stream_quality")
+DRAIN_REASONS = ("user", "ttl", "schedule", "duration_reached")     # stops that keep what a buffered camera still holds
 ENCODER_CHOICES = ("auto", "cpu", "gpu", "fakegpu")
 _KEEP = object()
 
@@ -120,6 +122,14 @@ def check_roles(controller, info: base.DeviceInfo, match, roles: dict) -> None:
     validate_io_roles(roles, descriptor, match.level("sync"), synthetic=synthetic)
 
 
+def _network_needs(handle, stream_format: str | None) -> dict[str, Any] | None:
+    """What the capacity planner must know about a camera that sends over a network; None for all others."""
+    measure = getattr(handle, "link_bytes_s", None)
+    if measure is None:
+        return None
+    return {"stream_format": stream_format or schema.get("stream_format").default, "link_bytes_s": measure()}
+
+
 class CameraSession:
     """A camera added to a session: configure, then start/stop recordings of it."""
 
@@ -147,6 +157,7 @@ class CameraSession:
         b = int(s.get("binning", 1)) or 1
         width = height = None
         fps = s.get("fps")
+        network = None
         try:
             handle = self.session.driver().open(self.serial)
             try:
@@ -154,6 +165,7 @@ class CameraSession:
                 if fps is None:
                     node = handle.raw_node("AcquisitionFrameRate")
                     fps = node.value if node is not None and node.value else handle.caps.fps_max
+                network = _network_needs(handle, s.get("stream_format"))
             finally:
                 handle.close()
         except Exception as exc:  # noqa: BLE001 - in use or gone: plan from the descriptor
@@ -168,7 +180,7 @@ class CameraSession:
         codec = cfg.encoder if cfg.encoder == C.FAKE_GPU_ENCODER and not C.CODECS[cfg.codec]["lossless"] else cfg.codec
         return {"serial": self.serial, "width": int(width), "height": int(height),
                 "fps": float(fps or C.DEFAULT_FPS), "bytes_per_pixel": pixel_spec(cfg.pixel_format).bytes_per_pixel,
-                "codec": codec,
+                "codec": codec, **({"network": network} if network else {}),
                 "duration": cfg.duration.total_seconds() if cfg.duration is not None else None}
 
     def descriptor_level(self, scope: str = "record") -> str:
@@ -400,8 +412,14 @@ class Recording:
         self.last_ts = None
         self.last_segment = None
         self.failed_since_good = 0
-        self.last_frame_mono_ns: int | None = None
+        self.last_frame_mono_ns: int | None = None         # when the last frame arrived ...
+        self.last_capture_mono_ns: int | None = None       # ... and when it was taken (the same unless buffered)
         self._outage_from_ns: int | None = None
+        self.buffered = False                              # the camera keeps frames until they arrive
+        self.draining: tuple[str, str] | None = None       # (reason, detail) of a stop waiting for its last frames
+        self.acquiring = False
+        self._link_down = False
+        self.network = None                                # capacity.Verdict for a network camera
         self._xport_last: dict[str, int] = {}      # driver transport counters at the last poll (since start())
         self._xport_t = 0.0
         self.preview_frame: np.ndarray | None = None
@@ -428,6 +446,7 @@ class Recording:
             self._abort_setup()
             raise
         self.state = "recording"
+        self.acquiring = True
         for target, name in ((self._acquire, "Acq"), (self._monitor, "Monitor"), (self._finisher, "Finish")):
             t = threading.Thread(target=target, name=f"{name}-{self.serial}", daemon=True)
             self._threads.append(t)
@@ -460,7 +479,8 @@ class Recording:
             gain_db=float(s.get("gain_db", schema.get("gain_db").default)),
             fps=float(s["fps"]) if s.get("fps") is not None else None,
             binning=(b, b), binning_mode=s.get("binning_mode", schema.get("binning_mode").default),
-            roi=tuple(s["roi"]) if s.get("roi") else None, pixel_format=cfg.pixel_format))
+            roi=tuple(s["roi"]) if s.get("roi") else None, pixel_format=cfg.pixel_format,
+            stream_format=s.get("stream_format"), stream_quality=s.get("stream_quality")))
         for w in applied.warnings:
             log.warning(f"{info.serial}: {w}")
         try:
@@ -474,6 +494,7 @@ class Recording:
         self.fps = float(applied.values.get("fps") or s.get("fps") or C.DEFAULT_FPS)
         self.period_ns = 1e9 / max(self.fps, 0.1)
         self._ref_params = (applied.values.get("exposure_us"), applied.values.get("gain_db"))
+        self.buffered = handle.caps.buffered
         self.metadata = handle.enable_metadata(set(base.MetaField))
         handle.configure_io(base.IoConfig(roles=cfg.roles, clock=cfg.clock))
         self.tick_hz = handle.caps.tick_hz if base.MetaField.TIMESTAMP in self.metadata else None
@@ -521,6 +542,11 @@ class Recording:
                     "bytes_per_pixel": self.pixel.bytes_per_pixel,
                     "codec": enc if enc == C.FAKE_GPU_ENCODER else cfg.codec,
                     "duration": cfg.duration.total_seconds() if cfg.duration is not None else None}
+        network = _network_needs(handle, self.applied.get("stream_format"))
+        if network:
+            self.network = capacity.network_verdict([{**plan_cam, "network": network}])
+            if self.network.level != "ok":
+                log.warning(f"network [{self.network.level}]: {self.network.message}")
         machine = capacity.measure_machine(ctl.output_dir, self.env, disk_test=False)
         hard = capacity.hard_refusals([plan_cam], ctl.output_dir, None, cfg.codec, machine)
         if hard:
@@ -581,6 +607,8 @@ class Recording:
                           f"{self.width}x{self.height} {self.pixel.name} @ {self.fps:g} fps, {cfg.codec} "
                           f"({self.encoder_binding['label']}), duration "
                           f"{schema.format_duration(cfg.duration)}")
+        if self.network is not None and self.network.level != "ok":
+            self._queue_event("network_capacity", self.network.message)
         nbuf = int(np.clip(C.PYLON_BUFFER_BYTES // max(1, fb), C.PYLON_BUFFER_MIN, C.PYLON_BUFFER_MAX))
         self.buffers_bytes = nbuf * fb
         handle.start(self.buffers_bytes)
@@ -793,11 +821,16 @@ class Recording:
         rs.finished.wait(60.0)
         return False
 
-    def request_stop(self, reason: str, detail: str = "") -> bool:
-        """Non-blocking. The writer drains everything queued before _END."""
+    def request_stop(self, reason: str, detail: str = "", at_once: bool = False) -> bool:
+        """Non-blocking. The writer drains everything queued before _END.
+
+        A buffered camera may still hold frames taken before this moment. They belong to the recording, so unless
+        `at_once` is set it is told to take no more and the recording ends when the last of them has arrived."""
         rs = self.rs
         if rs is None:
             return False
+        if self.buffered and not at_once and reason in DRAIN_REASONS and self.acquiring:
+            return self._begin_drain(reason, detail)
         with self.record_lock:
             if not rs.accepting:
                 return False
@@ -817,6 +850,48 @@ class Recording:
                  f"{rs.pool.used()} buffered frame(s).")
         return True
 
+    def _begin_drain(self, reason: str, detail: str) -> bool:
+        with self.record_lock:
+            if self.draining is not None or not self.rs.accepting:
+                return False
+            self.draining = (reason, detail)
+        self.state = "stopping"
+        self._queue_event("receiving_backlog", f"stopping ({reason}{': ' + detail if detail else ''}); receiving what "
+                                               "the camera still holds")
+        log.info(f"RECORDING STOP {self.serial} ({reason}): waiting for the frames the camera still holds")
+
+        def finish():
+            try:
+                self.handle.finish()
+            except Exception as exc:  # noqa: BLE001 - never leave a recording that cannot be stopped
+                log.error(f"{self.serial}: the camera could not be stopped cleanly: {exc}")
+                self.request_stop(reason, str(exc), at_once=True)
+
+        threading.Thread(target=finish, name=f"Finish-{self.serial}", daemon=True).start()
+        return True
+
+    def give_up_waiting(self) -> bool:
+        """End a recording that is waiting for a buffered camera now. The camera's remaining frames are not recorded."""
+        if self.draining is None:
+            return False
+        reason, _detail = self.draining
+        pending = self.flow().pending
+        if pending:
+            self._queue_event("frames_not_received", "the wait for the camera was ended by the user", pending)
+            with self.stats_lock:
+                self.stats.gaps += pending
+                self.stats.transport_drops += pending
+        return self.request_stop(reason, "remaining frames given up", at_once=True)
+
+    def flow(self) -> base.FlowState:
+        """What the camera is doing right now; always "live" for cameras without a buffer of their own."""
+        if self.buffered and self.handle is not None:
+            try:
+                return self.handle.flow()
+            except Exception:  # noqa: BLE001 - a state for display must not stop anything
+                pass
+        return base.FlowState("live")
+
     def _writer_stop(self, why: str) -> None:
         self.request_stop("error", why)
 
@@ -829,6 +904,11 @@ class Recording:
                 reason = self._grab_until_lost()
                 if reason is None or self.stop_requested.is_set():
                     break
+                if self.draining is not None:
+                    # Nothing more is wanted from the camera than what it held, and that is gone.
+                    self._acquisition_lost(reason)
+                    self.request_stop(self.draining[0], f"while waiting for the last frames: {reason}", at_once=True)
+                    break
                 self._acquisition_lost(reason)
                 if not self._reconnect():
                     break
@@ -837,6 +917,7 @@ class Recording:
             log.critical(f"{self.serial}: {self.error}")
             self.request_stop("error", "acquisition thread crashed")
         finally:
+            self.acquiring = False
             try:
                 self.handle.stop()
                 self.handle.close()
@@ -848,6 +929,7 @@ class Recording:
     def _grab_until_lost(self) -> str | None:
         stall_ns = int(max(C.NO_FRAME_STALL_S, 5.0 / max(self.fps, 0.1)) * 1e9)
         start_ns = host_ns()
+        quiet_since = start_ns if self.buffered else 0      # when a buffered camera last had a good reason to send nothing
         consecutive_errors = 0
         timeout_s = C.RETRIEVE_TIMEOUT_MS / 1000.0
         while not self.stop_requested.is_set():
@@ -870,9 +952,14 @@ class Recording:
             if isinstance(res, base.Timeout):
                 with self.stats_lock:
                     self.stats.timeouts += 1
-                if host_ns() - (self.last_frame_mono_ns or start_ns) > stall_ns:
+                if self._camera_is_busy():
+                    start_ns = quiet_since = host_ns()
+                    continue
+                if host_ns() - max(self.last_frame_mono_ns or start_ns, quiet_since) > stall_ns:
                     return f"no frame for > {stall_ns / 1e9:.1f} s (camera stall)"
                 continue
+            if isinstance(res, base.EndOfStream):
+                return self._stream_ended(res)
             if isinstance(res, base.GrabFailed):
                 self._grab_failed(res)
                 continue
@@ -892,6 +979,41 @@ class Recording:
             finally:
                 res.release()
         return None
+
+    def _camera_is_busy(self) -> bool:
+        """No frame arrived: does a buffered camera have a reason that loses nothing? Logs changes of its link."""
+        if not self.buffered:
+            return False
+        state = self.flow().state
+        down = state == "link_down"
+        if down != self._link_down:
+            self._link_down = down
+            if down:
+                log.warning(f"{self.serial}: connection to the camera lost; it goes on recording into its buffer")
+                self._queue_event("link_down", "the camera keeps recording into its buffer")
+                self.controller.post_event("link_down", serial=self.serial, severity="WARN")
+        return state in ("link_down", "catching_up", "waiting")
+
+    def _link_restored(self) -> None:
+        self._link_down = False
+        flow = self.flow()
+        log.warning(f"{self.serial}: connection to the camera is back; receiving {flow.pending} buffered frame(s)")
+        self._queue_event("link_restored", f"{flow.pending} buffered frame(s) to receive")
+
+    def _stream_ended(self, end: base.EndOfStream) -> str | None:
+        """The last frame of a buffered camera has arrived. None ends the acquisition; a text means it was lost."""
+        if end.trailing_missing:
+            with self.stats_lock:
+                self.stats.gaps += end.trailing_missing
+                self.stats.camera_drops += end.trailing_missing
+            self._queue_event("frame_gap", "camera: dropped after the last frame it delivered", end.trailing_missing)
+        if self.draining is not None:
+            self.request_stop(*self.draining, at_once=True)
+            return None
+        if end.reason == "ttl":
+            self.request_stop("ttl", at_once=True)
+            return None
+        return f"the camera ended the stream: {end.reason}"
 
     # driver counter -> (AcqStats field, event or None, log level); v5.4 `_poll_pylon_stats`
     _XPORT = (("missed", "pylon_missed", "pylon_missed", logging.ERROR),
@@ -933,8 +1055,14 @@ class Recording:
     def _process(self, frame: base.Frame) -> None:
         m = frame.meta
         system_ns = time.time_ns()
-        mono_ns = host_ns()
-        m.host_ns_at_retrieve = mono_ns
+        mono_ns = arrived_ns = host_ns()
+        m.host_ns_at_retrieve = arrived_ns
+        if m.host_ns_at_capture is not None:
+            # A frame from a camera's buffer may be minutes old: its host times are those of its capture.
+            mono_ns = min(m.host_ns_at_capture, arrived_ns)
+            system_ns -= arrived_ns - mono_ns
+        if self._link_down:
+            self._link_restored()
         if self.last_segment is not None and (m.segment != self.last_segment or m.tick_reset):
             self.last_block_id = self.last_frame_id = self.last_ts = None
             self.last_pulse_index = None
@@ -964,7 +1092,8 @@ class Recording:
                         self.stats.missed_triggers += gap
                     self._queue_event("missed_trigger", f"pulse {self.last_pulse_index}->{m.trigger_counter}", gap)
             self.last_pulse_index = m.trigger_counter
-        self.last_frame_mono_ns = mono_ns
+        self.last_frame_mono_ns = arrived_ns
+        self.last_capture_mono_ns = mono_ns
         idx = self.received_index
         self.received_index += 1
         if self.rec_start_mono_ns is None:
@@ -977,14 +1106,14 @@ class Recording:
                                f"expected {self.pixel.name} {self.pixel.dtype} "
                                f"{self.pixel.shape(self.width, self.height)}")
         self._record_frame(arr, m, idx, system_ns, mono_ns)
-        if mono_ns - self._preview_at_ns >= 200_000_000:
+        if arrived_ns - self._preview_at_ns >= 200_000_000:
             # A small, owned copy: the driver buffer is returned after this call.
             step = max(1, int(np.ceil(max(arr.shape[:2]) / 640)))
             preview = arr[::step, ::step]
             if preview.dtype == np.uint16:
                 preview = np.right_shift(preview, max(0, self.pixel.significant_bits - 8)).astype(np.uint8)
             self.preview_frame = np.array(preview, copy=True, order="C")
-            self._preview_at_ns = mono_ns
+            self._preview_at_ns = arrived_ns
         with self.stats_lock:
             self.stats.acquired += 1
             self.stats.last_block_id = m.block_id
@@ -1087,7 +1216,7 @@ class Recording:
         else:
             elapsed = mono_ns - self.rec_start_mono_ns
         if elapsed + self.period_ns >= self.duration_ns - 1.0:      # 1 ns: float rounding only
-            self.request_stop("schedule" if self.cfg.schedule else "duration_reached")
+            self.request_stop("schedule" if self.cfg.schedule else "duration_reached", at_once=True)
 
     def _check_fixed_params(self, exposure: float | None, gain: float | None) -> None:
         ref = self._ref_params
@@ -1156,7 +1285,7 @@ class Recording:
             self.stats.disconnects += 1
         log.error(f"{self.serial}: ACQUISITION LOST: {reason}")
         self.controller.post_event("camera_lost", serial=self.serial, reason=reason, severity="ERROR")
-        self._outage_from_ns = self.last_frame_mono_ns or host_ns()
+        self._outage_from_ns = self.last_capture_mono_ns or host_ns()
         with self.record_lock:
             if self.rs.accepting:
                 self.rs.q.put(SegmentBreak(reason))
@@ -1204,9 +1333,11 @@ class Recording:
             if self.duration_ns and self.rec_start_mono_ns is not None:
                 grace = max(2e9, 10 * self.period_ns)
                 if host_ns() - self.rec_start_mono_ns >= self.duration_ns + grace:
+                    # A buffered camera is told to take no more; its frames up to the end may still be on the way.
                     self.request_stop("schedule" if self.cfg.schedule else "duration_reached",
                                       "host clock (camera not delivering frames)")
-                    break
+                    if not self.buffered:
+                        break
             if now >= next_disk:
                 next_disk = now + 1.0
                 try:
@@ -1367,5 +1498,8 @@ class Recording:
         with self.stats_lock:
             st = dict(self.stats.__dict__)
         rec = self.rs.snapshot().__dict__ if self.rs is not None else {}
+        flow = self.flow()
         return {"serial": self.serial, "state": self.state, "root": str(self.root) if self.root else None,
-                "acquisition": st, "writer": dict(rec)}
+                "acquisition": st, "writer": dict(rec),
+                "flow": {"state": flow.state, "pending": flow.pending, "link_down_s": flow.link_down_s,
+                         "buffer_fill": flow.buffer_fill}}

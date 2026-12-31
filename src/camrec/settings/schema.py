@@ -57,6 +57,11 @@ SETTINGS: tuple[Setting, ...] = (
        choices=("Average", "Sum"), scope="camera"),
     _s("roi", "roi", None, "Region of interest x, y, width, height in camera pixels; empty = full sensor.",
        "px", scope="camera", advanced=False),
+    _s("stream_format", "enum", "lossless", "Network cameras: how frames travel. raw and lossless keep every pixel "
+       "exactly; mjpeg and h264 need far less network speed but change the image before it is recorded.",
+       choices=("raw", "lossless", "mjpeg", "h264"), scope="camera", advanced=False),
+    _s("stream_quality", "int", 0, "Network cameras: JPEG quality (1-100, higher is better) or H.264 quantiser "
+       "(1-51, lower is better); 0 = the camera's default.", "", 0, 100, scope="camera"),
     _s("duration", "duration", c.DEFAULT_MAX_DURATION,
        "Recording length: 'free' (until STOP) or HH:MM:SS from 00:00:01 to 24:00:00.", "", "00:00:01", "24:00:00",
        scope="camera", advanced=False),
@@ -122,6 +127,9 @@ SETTINGS: tuple[Setting, ...] = (
     _s("reconnect_interval_s", "float", c.RECONNECT_INTERVAL_S, "Time between reconnect attempts.", "s", 0.1, 600.0),
     _s("camera_counter_poll_s", "float", c.CAMERA_COUNTER_POLL_S, "How often camera error counters are read.", "s",
        0.1, 600.0),
+    _s("piopsin_hosts", "str", "", "PiOpsin cameras that are not found by themselves (behind a router): their "
+       "addresses, separated by commas."),
+    _s("piopsin_key", "str", "", "Access key of the PiOpsin cameras, if they have one."),
     # -- RAM (app)
     _s("pool_auto_max_bytes", "int", c.POOL_AUTO_MAX_BYTES, "Upper limit of the automatic RAM buffer.", "bytes",
        64 * 1024 ** 2, 64 * 1024 ** 3),

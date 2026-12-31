@@ -22,6 +22,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from camrec import vendors
 from camrec.controller.decisions import Decision, DecisionQueue, PendingAnswer
 from camrec.controller.encoding import EncodeService
 from camrec.controller.session import Session
@@ -77,16 +78,13 @@ def remember_output_dir(path: Path | str) -> None:
     store.save(settings)
 
 
-NATIVE_VENDORS = ("basler", "flir")
-
-
 def enumerate_devices(env: Mapping[str, str], driver=None) -> list[base.DeviceInfo]:
     """Every camera the drivers can see: the fake rig's when one is configured, else each native SDK's."""
     driver = driver or (lambda vendor: get_driver(vendor, env))
     if env.get("CAMREC_FAKE_RIG"):
         return driver("fake").enumerate()
     devices: list[base.DeviceInfo] = []
-    for vendor in NATIVE_VENDORS:
+    for vendor in vendors.NATIVE_VENDORS:
         try:
             devices += driver(vendor).enumerate()
         except (NotImplementedError, ImportError, base.DriverError) as exc:
@@ -147,7 +145,7 @@ class Controller:
     # ------------------------------------------------------------------ drivers and devices
 
     def driver(self, vendor: str, route: str | None = None) -> base.CameraDriver:
-        default_route = {"basler": "pylon", "flir": "gentl"}.get(vendor)
+        default_route = vendors.default_route(vendor)
         key = vendor if route in (None, default_route) else f"{vendor}:{route}"
         with self._lock:
             drv = self._drivers.get(key)

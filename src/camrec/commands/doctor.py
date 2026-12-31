@@ -10,7 +10,7 @@ import os
 import sys
 from collections.abc import Callable
 
-TARGETS = ("basler", "flir", "basler-gentl", "ffmpeg", "linux", "macos")
+TARGETS = ("basler", "flir", "basler-gentl", "piopsin", "ffmpeg", "linux", "macos")
 
 Writer = Callable[[str], None]
 
@@ -98,6 +98,50 @@ def _basler(out: Writer, err: Writer) -> int:
     return 0
 
 
+def _piopsin(out: Writer, err: Writer) -> int:
+    from camrec.drivers import base, piopsin
+    from camrec.install_help import piopsin_fix
+
+    out("PiOpsin network camera check")
+    try:
+        driver = piopsin.PiopsinDriver()
+    except ImportError as exc:
+        err(piopsin_fix(str(exc)).text())
+        return 2
+    cameras = driver.enumerate()
+    if not cameras:
+        err("No PiOpsin camera answered on this computer's networks.")
+        err("  1. Wait until the camera's light is steady after switching it on.")
+        err("  2. Check its network cable. It works on the same network as this computer or plugged directly into it.")
+        err("  3. If a firewall asks about camrec, allow private networks.")
+        err("  4. For a camera behind a router, enter its address: 'Camera addresses...' in 'Check & fix', or "
+            f"set {piopsin.HOSTS_VAR}.")
+        return 1
+    result = 0
+    for info in cameras:
+        out(f"Found {info.model} serial {info.serial}" + (f" ({info.user_id})" if info.user_id else ""))
+        try:
+            handle = driver.open(info.serial)
+        except base.DriverError as exc:
+            err(f"  It cannot be opened: {exc}")
+            result = 2
+            continue
+        try:
+            speed = handle.link_bytes_s()
+            out(f"  Network: {speed / 1e6:.0f} MB/s" if speed else "  Network speed not measured (camera is busy)")
+            status = handle.camera_status()
+            for warning in status.get("warnings") or []:
+                err(f"  Camera reports: {warning}")
+                result = max(result, 1)
+            for kept in status.get("retained") or []:
+                err(f"  It holds {kept['records']} records of an interrupted recording ({kept['bytes'] / 1e6:.0f} MB). "
+                    f"Get them with: piopsin fetch {info.serial}")
+                result = max(result, 1)
+        finally:
+            handle.close()
+    return result
+
+
 def _ffmpeg(out: Writer, err: Writer) -> int:
     from camrec.commands.self_check import _ffmpeg_roundtrip
     from camrec.core.ffmpeg import detect_ffmpeg_tools
@@ -141,6 +185,8 @@ def diagnose(target: str, out: Writer, err: Writer | None = None) -> int:
         return _gentl("flir" if target == "flir" else "basler", out, err)
     if target == "basler":
         return _basler(out, err)
+    if target == "piopsin":
+        return _piopsin(out, err)
     if target == "ffmpeg":
         return _ffmpeg(out, err)
     if target == "linux":

@@ -70,6 +70,20 @@ class SetupView(QWidget):
             form.addRow("Binning", binning)
             fields["binning"] = binning
 
+            if info.vendor == "piopsin":
+                stream = QComboBox(box)
+                stream.setObjectName(f"setup:streamFormat:{info.serial}")
+                for text, value in (("Lossless (exact pixels, less network load)", "lossless"),
+                                    ("Uncompressed (exact pixels)", "raw"),
+                                    ("H.264 (smallest, changes the image)", "h264"),
+                                    ("MJPEG (small, changes the image)", "mjpeg")):
+                    stream.addItem(text, value)
+                stream.setToolTip(schema.get("stream_format").help)
+                stream.currentIndexChanged.connect(
+                    lambda _i, t=tile, s=stream: t.pending_settings.__setitem__("stream_format", s.currentData()))
+                form.addRow("Network stream", stream)
+                fields["stream_format"] = stream
+
             roi = QLineEdit(box)
             roi.setPlaceholderText("Full sensor; or x,y,width,height")
             roi.setObjectName(f"setup:roi:{info.serial}")
@@ -130,6 +144,9 @@ class SetupView(QWidget):
                 fields["codec"].setCurrentText(tile.pending_codec or record_view.session.codec)
                 for name in ("exposure_us", "gain_db", "fps", "binning"):
                     fields[name].setValue(tile.pending_settings.get(name, schema.get(name).default))
+                if "stream_format" in fields:
+                    fields["stream_format"].setCurrentIndex(fields["stream_format"].findData(
+                        tile.pending_settings.get("stream_format", schema.get("stream_format").default)))
                 roi = tile.pending_settings.get("roi")
                 fields["roi"].setText(",".join(map(str, roi)) if roi else "")
                 fields["clock"].setCurrentText(tile.pending_clock)

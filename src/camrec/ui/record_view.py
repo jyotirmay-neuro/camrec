@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from camrec import vendors
 from camrec.drivers import base
 from camrec.errors import ProfileError
 from camrec.paths import config_dir
@@ -118,7 +119,11 @@ class CameraTile(QFrame):
         self.setObjectName(f"cameraTile:{info.serial}")
         self.setFrameShape(QFrame.Shape.StyledPanel)
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(f"{info.vendor.title()} {info.model}  ·  {info.serial}"))
+        title = QLabel(f"{vendors.label(info.vendor)} {info.model}  ·  {info.serial}")
+        title.setObjectName(f"cameraTitle:{info.serial}")
+        if info.user_id:
+            title.setToolTip(info.user_id)
+        layout.addWidget(title)
         self.status = QLabel("Ready")
         self.status.setObjectName(f"stateChip:{info.serial}")
         layout.addWidget(self.status)
@@ -235,11 +240,15 @@ class CameraTile(QFrame):
                 fps=float(s["fps"]) if s.get("fps") is not None else None,
                 binning=(b, b), binning_mode=s.get("binning_mode", schema.get("binning_mode").default),
                 roi=tuple(s["roi"]) if s.get("roi") else None,
-                pixel_format=s.get("pixel_format", "Mono8")))
+                pixel_format=s.get("pixel_format", "Mono8"), stream_format=s.get("stream_format"),
+                stream_quality=s.get("stream_quality")))
             if applied.values.get("pixel_format") != s.get("pixel_format", "Mono8"):
                 raise RuntimeError("preview pixel format was not accepted")
             handle.configure_io(base.IoConfig(clock="free-run"))
-            handle.start(16 << 20)
+            if handle.caps.buffered:
+                handle.start_preview()
+            else:
+                handle.start(16 << 20)
             self._preview_handle = handle
             self._preview_lock = lock
             self._preview_roi = tuple(int(v) for v in applied.values["roi"])
@@ -322,6 +331,7 @@ class CameraTile(QFrame):
                                   roles=self.pending_roles, rotate_every=rotate, **settings)
             self.camera.start()
             self.status.setText("Recording")
+            self.stop.setText("Stop")
             self.record.setEnabled(False)
             self.stop.setEnabled(True)
             self.preview_button.setEnabled(False)
@@ -330,10 +340,23 @@ class CameraTile(QFrame):
             self._update_enabled()
 
     def _stop(self):
-        if self.camera:
-            self.camera.stop("user")
-            self.status.setText("Finishing and verifying…")
-            self.stop.setEnabled(False)
+        if not self.camera:
+            return
+        rec = self.camera.recording
+        if rec is not None and rec.draining is not None:
+            answer = QMessageBox.question(
+                self, "Stop waiting?",
+                "The camera still holds frames of this recording. If you stop waiting they are not recorded, and the "
+                "recording is marked incomplete.\n\nStop waiting?")
+            if answer == QMessageBox.StandardButton.Yes:
+                rec.give_up_waiting()
+                self.stop.setEnabled(False)
+            return
+        self.camera.stop("user")
+        self.status.setText("Finishing and verifying…")
+        # A network camera that cannot be reached may keep the recording waiting: leave a way out.
+        self.stop.setEnabled(bool(rec is not None and rec.buffered))
+        self.stop.setText("Stop waiting" if self.stop.isEnabled() else "Stop")
 
     def refresh(self):
         if self._preview_handle is not None:
@@ -363,11 +386,35 @@ class CameraTile(QFrame):
             verified = bool(rec and rec.results and
                             all(result.summary.get("joined", {}).get("verified") for result in rec.results))
             self.status.setText("Verified" if verified else "Finished; check recording")
+            self.stop.setText("Stop")
             self.stop.setEnabled(False)
             self.preview_button.setEnabled(True)
             self._update_enabled()
         elif state in ("recording", "stopping", "encoding"):
-            self.status.setText(state.capitalize())
+            if state == "encoding":
+                self.stop.setEnabled(False)
+            self.status.setText(self._flow_text(rec, state) or state.capitalize())
+
+    @staticmethod
+    def _flow_text(rec, state: str) -> str:
+        """What a buffered camera's connection is doing, when that is not simply "all is well"."""
+        if rec is None or not rec.buffered or state == "encoding":
+            return ""
+        flow = rec.flow()
+        if flow.state == "link_down":
+            text = f"Camera unreachable for {flow.link_down_s:.0f} s"
+            if state == "recording":
+                return f"{text}: it keeps recording ({flow.buffer_fill:.0%} of its buffer used at last contact)"
+            return f"{text}: waiting for its last frames"
+        if state == "stopping":
+            return f"Finishing: {flow.pending} frame(s) still on the camera" if flow.pending else "Stopping"
+        if flow.state == "catching_up":
+            return f"Recording; {flow.pending} frames behind, catching up"
+        if flow.state == "waiting":
+            return "Recording; waiting for a trigger pulse"
+        if rec.network is not None and rec.network.level == "red":
+            return "Recording; the network is too slow for these settings, frames will be lost"
+        return ""
 
     def _show_preview(self, frame):
         if frame.dtype == np.uint16:
@@ -399,8 +446,8 @@ class RecordView(QWidget):
         self.setObjectName("recordView")
         self.controller = controller
         self._devices = controller.enumerate()
-        vendors = {info.vendor for info in self._devices if info.vendor in ("basler", "flir")}
-        initial_vendor = "basler" if "basler" in vendors or not vendors else "flir"
+        connected = {info.vendor for info in self._devices}
+        initial_vendor = next((v for v in vendors.NATIVE_VENDORS if v in connected), vendors.NATIVE_VENDORS[0])
         self.session = controller.open_session(vendor=initial_vendor)
         layout = QVBoxLayout(self)
         self.tiles = []
@@ -413,8 +460,8 @@ class RecordView(QWidget):
         controls = QHBoxLayout()
         self.vendor_selector = QComboBox(self)
         self.vendor_selector.setObjectName("vendorSelector")
-        self.vendor_selector.addItem("Basler", "basler")
-        self.vendor_selector.addItem("Teledyne FLIR", "flir")
+        for name, vendor in vendors.VENDORS.items():
+            self.vendor_selector.addItem(vendor.label, name)
         self.vendor_selector.setCurrentIndex(self.vendor_selector.findData(initial_vendor))
         self.profile_name = QLabel("Profile: custom", self)
         self.profile_name.setObjectName("recordProfile")
@@ -563,10 +610,10 @@ class RecordView(QWidget):
                 self.tiles_layout.addWidget(tile, index // self.tile_columns, index % self.tile_columns)
         if not self.tiles:
             others = sorted({info.vendor for info in self._devices if info.vendor != self.session.vendor})
-            hint = (f" A {', '.join(o.title() for o in others)} camera is connected: choose it in the camera "
+            hint = (f" A {', '.join(map(vendors.label, others))} camera is connected: choose it in the camera "
                     "maker list at the top left." if others else "")
-            empty = QLabel(f"No {self.session.vendor.title()} camera found.{hint}\n\n"
-                           "1. Connect the camera to a USB 3 port and close the maker's viewer program.\n"
+            empty = QLabel(f"No {vendors.label(self.session.vendor)} camera found.{hint}\n\n"
+                           f"1. {vendors.connect_hint(self.session.vendor)}\n"
                            "2. Click 'Find cameras' above.\n"
                            "3. Still nothing? Open the 'Check & fix' tab: it shows what is missing "
                            "(camera driver, permissions) and installs it.")
@@ -651,9 +698,9 @@ class RecordView(QWidget):
             self._replace_session()
         self.controller.reset_drivers()
         self._devices = self.controller.enumerate()
-        vendors = {info.vendor for info in self._devices}
-        if not any(info.vendor == self.session.vendor for info in self._devices) and len(vendors) == 1:
-            vendor = vendors.pop()
+        connected = {info.vendor for info in self._devices}
+        if not any(info.vendor == self.session.vendor for info in self._devices) and len(connected) == 1:
+            vendor = connected.pop()
             index = self.vendor_selector.findData(vendor)
             if index >= 0:
                 self._replace_session(vendor)
@@ -663,7 +710,7 @@ class RecordView(QWidget):
         self._populate_tiles()
         self._restore_tile_state(state)
         count = len(self.tiles)
-        self.profile_name.setText(f"Found {count} {self.session.vendor.title()} camera(s)" if count else
+        self.profile_name.setText(f"Found {count} {vendors.label(self.session.vendor)} camera(s)" if count else
                                   "No camera found; see the message below")
         return True
 
@@ -884,8 +931,7 @@ class RecordView(QWidget):
             return False
         try:
             profile = load_profile(path)
-            if profile.session.route and profile.session.route != {"basler": "pylon", "flir": "gentl"}.get(
-                    profile.session.vendor):
+            if profile.session.route and profile.session.route != vendors.default_route(profile.session.vendor):
                 raise ValueError("this profile uses an alternate camera route; run it with camrec record")
             if len(profile.groups) > 1:
                 raise ValueError("the GUI supports one sync group per session")

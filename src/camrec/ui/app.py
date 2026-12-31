@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from camrec import __version__
+from camrec import __version__, vendors
 from camrec.controller import Controller
 from camrec.ui.advanced import AdvancedView
 from camrec.ui.checks_view import ChecksView
@@ -163,7 +163,7 @@ class MainWindow(QMainWindow):
                 "Fix it now", lambda: self.show_tab(self.checks_view))
         elif not self.record_view.tiles:
             self.ready_banner.show_notice(
-                f"No {self.record_view.session.vendor.title()} camera found. Connect the camera and click "
+                f"No {vendors.label(self.record_view.session.vendor)} camera found. Connect the camera and click "
                 "'Find cameras', or let camrec check what is missing.",
                 "Check this computer", lambda: self.show_tab(self.checks_view, run=True))
         else:

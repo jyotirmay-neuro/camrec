@@ -32,6 +32,9 @@ DISK_TIGHT = 0.70
 ENCODER_MARGIN = 1.25                   # capacity / need below this is "tight"
 MIN_CHUNK_S = 30.0                      # rule (a): the shortest stretch the recorder must be able to hold
 ACQ_CORES_PER_CAMERA = 0.25             # acquisition copy + MD5 + RAW writer
+NETWORK_SHARE = 0.80                    # the rest is needed to catch up after an interruption
+# size of a frame on the network / its pixels; cautious values, the real ones depend on the scene
+STREAM_RATIO = {"raw": 1.0, "lossless": 0.6, "mjpeg": 0.2, "h264": 0.05}
 FREE_RUN_WARN_H = 24.0
 FREE_RUN_RED_H = 1.0
 CODEC_OF_ENCODER = {e: codec for codec, pairs in C.GPU_ENCODERS.items() for _v, e in pairs}
@@ -198,6 +201,44 @@ def _usb(cams: list[_Cam], m: MachineProfile) -> Verdict:
     return Verdict("usb", worst, "; ".join(lines), detail=detail)
 
 
+def network_verdict(cameras: Iterable[Mapping]) -> Verdict | None:
+    """Can the network carry what the network cameras send? None without such cameras.
+
+    Their dicts have `network = {"stream_format", "link_bytes_s"}`. A camera's buffer hides a link that is too slow
+    for a while, then frames are lost, so this has to be said before the recording."""
+    worst, lines, detail = "ok", [], {}
+    for c in cameras:
+        net = c.get("network")
+        if not net:
+            continue
+        fmt = str(net.get("stream_format") or "raw")
+        pixels = float(c["width"]) * float(c["height"]) * int(c.get("bytes_per_pixel", 1))
+        need = pixels * float(c["fps"]) * STREAM_RATIO.get(fmt, 1.0)
+        link = net.get("link_bytes_s")
+        detail[str(c["serial"])] = {"needed_bytes_s": need, "link_bytes_s": link, "stream_format": fmt}
+        about = "" if fmt == "raw" else "about "
+        if not link:
+            worst = _worse(worst, "warn")
+            lines.append(f"{c['serial']}: needs {about}{_mb_s(need)}; network speed not measured")
+            continue
+        share = need / link
+        if share <= NETWORK_SHARE:
+            lines.append(f"{c['serial']}: needs {about}{_mb_s(need)} of {_mb_s(link)} — OK")
+            continue
+        fits = link * NETWORK_SHARE / (pixels * STREAM_RATIO.get(fmt, 1.0))
+        options = [f"at most {fits:.0f} fps", "a smaller crop"]
+        options += {"raw": ["the lossless stream", "H.264"], "lossless": ["MJPEG or H.264"]}.get(fmt, [])
+        if share > 1:
+            worst = "red"
+            lines.append(f"{c['serial']}: needs {about}{_mb_s(need)}, the network carries {_mb_s(link)}: the camera's "
+                         f"buffer will fill and frames will be lost. Use {', '.join(options)}")
+        else:
+            worst = _worse(worst, "warn")
+            lines.append(f"{c['serial']}: needs {about}{_mb_s(need)} of {_mb_s(link)}: tight, it would catch up only "
+                         f"slowly after an interruption. Better: {', '.join(options)}")
+    return Verdict("network", worst, "; ".join(lines), detail=detail) if lines else None
+
+
 def _disk(cams: list[_Cam], m: MachineProfile, enc_load: float | None) -> Verdict:
     """Write speed, rule (a), and rule (c) / time until the reserve, as one verdict."""
     speed, space = _disk_parts(cams, m, enc_load)
@@ -354,6 +395,7 @@ def _cpu(cams: list[_Cam], m: MachineProfile, enc_load: float | None, ver_load: 
 
 def plan(cameras: Iterable[Mapping], output_dir: Path | str, duration: float | None = None, codec: str = "FFV1",
          machine: MachineProfile | None = None, env: Mapping[str, str] | None = None) -> CapacityPlan:
+    cameras = list(cameras)
     cams = _cams(cameras, codec, duration)
     if not cams:
         raise ValueError("no cameras to plan for")
@@ -364,6 +406,9 @@ def plan(cameras: Iterable[Mapping], output_dir: Path | str, duration: float | N
     cpu_load = ver.detail.get("load") or enc_load       # encode + verify share the CPU: the backlog follows both
     verdicts = [usb, _disk(cams, m, cpu_load), enc, ver, _gpu_sessions(cams, m), _ram(cams, m),
                 _cpu(cams, m, enc_load, ver_load)]
+    network = network_verdict(cameras)
+    if network is not None:
+        verdicts.append(network)
     return CapacityPlan(verdicts, m, [asdict(c) for c in cams])
 
 

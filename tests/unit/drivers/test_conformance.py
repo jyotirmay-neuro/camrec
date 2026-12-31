@@ -4,6 +4,7 @@ Targets:
 - `fake`             the fake driver over a fake rig;
 - `basler-fakepylon` the Basler driver over fakepylon, on the same fake devices (faults, disconnects);
 - `basler-emulator`  the Basler driver over real pypylon and pylon's camera emulator (skipped without pypylon);
+- `piopsin`          the PiOpsin driver over the network protocol, to a simulated camera (skipped without piopsin);
 - `basler-hardware`  a real Basler camera; opt-in with CAMREC_TEST_HARDWARE=1 (it changes camera settings).
 
 Checks: release timing, segment increments on reopen, unsupported fields are None, capability detection with
@@ -23,7 +24,7 @@ from camrec.drivers import base
 from camrec.drivers.fake import FakeDriver
 from camrec.testing import FakeCameraSpec, FakeRig, fakepylon
 
-TARGETS = ["fake", "basler-fakepylon", "basler-emulator", "basler-hardware"]
+TARGETS = ["fake", "basler-fakepylon", "basler-emulator", "piopsin", "basler-hardware"]
 FAKE_TARGETS = ("fake", "basler-fakepylon")
 META_ATTR = {base.MetaField.FRAME_ID: "frame_id", base.MetaField.EXPOSURE: "exposure_us",
              base.MetaField.GAIN: "gain_db", base.MetaField.CRC: "crc_ok",
@@ -36,6 +37,8 @@ class Target:
     driver: base.CameraDriver
     serial: str
     rig: FakeRig | None = None
+    vendor: str = "basler"
+    cleanup: list[Any] = field(default_factory=list)
     handles: list[Any] = field(default_factory=list)
 
     @property
@@ -78,6 +81,17 @@ def make_target(request, tmp_path):
                 from camrec.drivers.basler import BaslerDriver
                 drv = BaslerDriver(pylon=fakepylon.bound(fake.devices))
             t = Target(name, drv, "FAKE0001", rig=rig)
+        elif name == "piopsin":
+            pytest.importorskip("piopsin")
+            from piopsin.server.service import CameraService, Config
+            from piopsin.sim import SimSource
+
+            from camrec.drivers.piopsin import PiopsinDriver
+            service = CameraService(SimSource(serial="51CC0001", width=128, height=96),
+                                    Config(host="127.0.0.1", port=0, discovery=False))
+            service.start()
+            drv = PiopsinDriver(env={"CAMREC_PIOPSIN_HOSTS": f"127.0.0.1:{service.port}"})
+            t = Target(name, drv, "51CC0001", vendor="piopsin", cleanup=[service.close])
         elif name == "basler-emulator":
             if spec_kw:
                 pytest.skip("the pylon emulator cannot be reshaped")
@@ -107,6 +121,8 @@ def make_target(request, tmp_path):
                 h.close()
             except Exception:  # noqa: BLE001
                 pass
+        for f in t.cleanup:
+            f()
 
 
 @pytest.fixture(params=TARGETS)
@@ -134,7 +150,7 @@ def test_enumerate_and_open(target):
     infos = {d.serial: d for d in target.driver.enumerate()}
     assert target.serial in infos
     info = infos[target.serial]
-    assert info.vendor == "basler" and info.route == target.driver.route
+    assert info.vendor == target.vendor and info.route == target.driver.route
     with pytest.raises(base.DeviceNotFound):
         target.driver.open("NO-SUCH-SERIAL")
     h = target.open()

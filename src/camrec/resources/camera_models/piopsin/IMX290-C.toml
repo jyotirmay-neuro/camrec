@@ -1,0 +1,23 @@
+schema = "camdesc"
+schema_version = 1
+id = "piopsin/IMX290-C"
+revision = 1
+inherits = "piopsin/_dialect/piopsin"
+
+[meta]
+title = "PiOpsin with Sony IMX290/IMX327/IMX462, colour"
+notes = "Recording preset for every board. Trigger timing and image range await qualification on real hardware."
+
+[match]
+vendor = "piopsin"
+model_glob = "IMX290-C/*"
+interfaces = ["network"]
+routes = ["piopsin"]
+
+[identity]
+color = "to_probe"
+shutter = "rolling"
+
+[sensor]
+width_px = 1920
+height_px = 1080

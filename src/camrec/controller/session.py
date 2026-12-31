@@ -17,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from camrec import __version__
+from camrec import __version__, vendors
 from camrec.controller.camera_session import CameraSession, Recording
 from camrec.controller.decisions import Decision, DecisionQueue
 from camrec.controller.group import Group
@@ -58,8 +58,8 @@ class Session:
                  route: str | None = None):
         self.controller = controller
         self.vendor = vendor.lower()
-        expected_route = {"basler": "pylon", "flir": "gentl"}.get(self.vendor)
-        if route is not None and route != expected_route and not (self.vendor == "basler" and route == "gentl"):
+        expected_route = vendors.default_route(self.vendor)
+        if route is not None and route != expected_route and route not in vendors.routes(self.vendor):
             raise ValueError(f"{self.vendor} camera route {route!r} is unavailable")
         self.route = route or expected_route
         self.name = sanitize_name(name or f"session_{datetime.now().strftime('%Y%m%d_%H%M%S')}")

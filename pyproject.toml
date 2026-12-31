@@ -36,6 +36,7 @@ dependencies = [
 basler = ["pypylon>=26.8"]
 gentl = ["harvesters>=1.4,<2"]
 flir = ["harvesters>=1.4,<2"]
+piopsin = ["piopsin[client] @ git+https://github.com/jyotirmay-neuro/piopsin"]
 gui = ["PySide6-Essentials>=6.7"]
 daq = ["neo>=0.14", "nptdms>=1.7"]
 nwb = ["pynwb>=3,<4", "nwbinspector>=0.7,<1", "av>=14,<18"]
@@ -50,6 +51,9 @@ camrec-gui = "camrec.cli:gui_main"
 
 [project.urls]
 Repository = "https://github.com/jyotirmay-neuro/camrec"
+
+[tool.hatch.metadata]
+allow-direct-references = true
 
 [tool.hatch.version]
 path = "src/camrec/__init__.py"
@@ -71,7 +75,7 @@ only-include = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests/unit"]
-markers = ["gui: Qt interface tests"]
+markers = ["gui: Qt interface tests", "slow: minutes long; run with CAMREC_TEST_SLOW=1"]
 
 [tool.ruff]
 line-length = 120

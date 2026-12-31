@@ -75,6 +75,7 @@ class Capabilities:
     metadata: frozenset[MetaField] = frozenset()
     tick_hz: float | None = None
     trigger: bool = False
+    buffered: bool = False          # the camera keeps frames until they arrive: see BufferedHandle
 
 
 @dataclass
@@ -86,6 +87,8 @@ class ImageSettings:
     binning_mode: str = "Average"
     roi: tuple[int, int, int, int] | None = None      # x, y, w, h in sensor pixels at the given binning
     pixel_format: str = "Mono8"
+    stream_format: str | None = None                  # network cameras: how frames travel (None = the default)
+    stream_quality: int | None = None
 
 
 @dataclass(frozen=True)
@@ -124,6 +127,7 @@ class FrameMeta:
     segment: int
     tick_reset: bool
     host_ns_at_retrieve: int | None = None      # filled by the backend right after retrieve() returns
+    host_ns_at_capture: int | None = None       # buffered cameras: when it was taken, on the host_ns() clock
 
 
 class Frame:
@@ -163,6 +167,27 @@ class GrabFailed:
     block_id: int | None = None
 
 
+@dataclass(frozen=True)
+class EndOfStream:
+    """A buffered camera has delivered its last frame, after `finish()` or because it ended the stream itself."""
+
+    reason: str
+    requested: bool = True              # False: the camera ended the stream on its own
+    trailing_missing: int = 0           # frames the camera dropped after the last one it delivered
+
+
+@dataclass(frozen=True)
+class FlowState:
+    """What a buffered camera is doing when no frame arrives.
+
+    `state`: live | waiting (for a trigger or start pulse) | link_down | catching_up | ended"""
+
+    state: str
+    pending: int = 0                    # frames taken but not delivered yet, as far as known
+    link_down_s: float = 0.0
+    buffer_fill: float = 0.0            # share of the camera's buffer in use
+
+
 @dataclass
 class TransportStats:
     """Normalised loss and link counters since start(); None = the device/route cannot say."""
@@ -197,7 +222,7 @@ class CameraHandle(Protocol):
     def configure_io(self, io: IoConfig) -> Applied: ...
     def enable_metadata(self, want: set[MetaField]) -> set[MetaField]: ...
     def start(self, buffers_bytes: int) -> None: ...
-    def retrieve(self, timeout_s: float) -> Frame | Timeout | GrabFailed: ...
+    def retrieve(self, timeout_s: float) -> Frame | Timeout | GrabFailed | EndOfStream: ...
     def stats(self) -> TransportStats: ...
     def stop(self) -> None: ...
     def reopen(self) -> Applied: ...
@@ -206,6 +231,20 @@ class CameraHandle(Protocol):
     def write_raw_node(self, name: str, value: Any) -> RawNode: ...
     def on_removed(self, callback: Callable[[], None]) -> None: ...
     def close(self) -> None: ...
+
+
+@runtime_checkable
+class BufferedHandle(Protocol):
+    """What a handle offers in addition when `caps.buffered` is set.
+
+    Such a camera keeps every frame until it has been released here, so frames can arrive late without being lost:
+    a silent link is not a lost camera, and stopping means "take no more", not "forget the rest"."""
+
+    def flow(self) -> FlowState: ...
+    def finish(self) -> None:
+        """Take no more frames from this moment on. `retrieve` delivers the ones taken before, then EndOfStream."""
+    def start_preview(self) -> None:
+        """Like start(), but `retrieve` always returns the newest frame."""
 
 
 @runtime_checkable

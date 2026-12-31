@@ -4,7 +4,8 @@
 
 - a fake rig (`CAMREC_FAKE_RIG`): the fake driver; with `CAMREC_FAKE_ROUTE=pylon` Basler cameras go through the
   real Basler driver over fakepylon instead (same fake devices, faults and control channel);
-- otherwise Basler uses pypylon and FLIR uses the Spinnaker GenTL producer through Harvesters.
+- otherwise Basler uses pypylon, FLIR uses the Spinnaker GenTL producer through Harvesters, and PiOpsin cameras
+  are reached over the network.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 
+from camrec import vendors
 from camrec.drivers.base import CameraDriver
 
 FAKE_ROUTE_VAR = "CAMREC_FAKE_ROUTE"
@@ -19,9 +21,8 @@ FAKE_ROUTE_VAR = "CAMREC_FAKE_ROUTE"
 
 def get_driver(vendor: str, env: Mapping[str, str] | None = None, route: str | None = None) -> CameraDriver:
     env = os.environ if env is None else env
-    default_route = {"basler": "pylon", "flir": "gentl"}.get(vendor)
-    route = route or default_route
-    if route not in (default_route, "gentl") or (route == "gentl" and vendor not in ("basler", "flir")):
+    route = route or vendors.default_route(vendor)
+    if route is not None and route not in vendors.routes(vendor):
         raise ValueError(f"{vendor} camera route {route!r} is unavailable")
     if env.get("CAMREC_FAKE_RIG"):
         from camrec.drivers.fake import FakeDriver
@@ -34,6 +35,10 @@ def get_driver(vendor: str, env: Mapping[str, str] | None = None, route: str | N
     if vendor == "basler" and route == "pylon":
         from camrec.drivers.basler import BaslerDriver
         return BaslerDriver()
+    if route == "piopsin":
+        from camrec.drivers.piopsin import PiopsinDriver
+
+        return PiopsinDriver(env=env)
     if route == "gentl":
         from camrec.drivers.genicam import GenTLDriver
 

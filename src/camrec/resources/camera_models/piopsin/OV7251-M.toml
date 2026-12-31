@@ -1,0 +1,23 @@
+schema = "camdesc"
+schema_version = 1
+id = "piopsin/OV7251-M"
+revision = 1
+inherits = "piopsin/_dialect/piopsin"
+
+[meta]
+title = "PiOpsin with OmniVision OV7251, mono"
+notes = "Recording preset for every board. Trigger timing and image range await qualification on real hardware."
+
+[match]
+vendor = "piopsin"
+model_glob = "OV7251-M/*"
+interfaces = ["network"]
+routes = ["piopsin"]
+
+[identity]
+color = "mono"
+shutter = "global"
+
+[sensor]
+width_px = 640
+height_px = 480

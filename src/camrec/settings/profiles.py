@@ -16,6 +16,7 @@ from typing import Any
 
 import tomlkit
 
+from camrec import vendors
 from camrec.errors import DurationTooLong, ProfileError
 from camrec.settings import schema
 
@@ -25,7 +26,8 @@ else:  # pragma: no cover - Python 3.10
     import tomli as tomllib
 
 PROFILE_SCHEMA_VERSION = 1
-CAMERA_SETTING_KEYS = ("exposure_us", "gain_db", "fps", "binning", "binning_mode", "roi")
+CAMERA_SETTING_KEYS = ("exposure_us", "gain_db", "fps", "binning", "binning_mode", "roi", "stream_format",
+                       "stream_quality")
 _ROTATE_RE = re.compile(r"^(off|\d+(\.\d+)?h|at \d{2}:\d{2})$")
 
 
@@ -110,8 +112,7 @@ def parse_profile(data: dict) -> Profile:
     session = SessionConfig(vendor=s["vendor"].lower())
     if "route" in s:
         route = s["route"]
-        if not isinstance(route, str) or route not in ({"basler": ("pylon", "gentl"),
-                                                      "flir": ("gentl",)}.get(session.vendor, ())):
+        if not isinstance(route, str) or route not in vendors.routes(session.vendor):
             raise ProfileError(f"session.route: {route!r} is unavailable for {session.vendor}")
         session.route = route
     for key in ("codec", "encoder", "chunk_minutes", "output_dir", "ram_buffer_bytes"):

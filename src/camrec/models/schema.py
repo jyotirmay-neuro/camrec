@@ -37,16 +37,16 @@ LEVELS = ("L0", "L1", "L2", "L3", "L4")
 INFERRED = "inferred"           # caught by a family glob: capped at L2 (§5.7)
 PROVISIONAL = "provisional"     # no descriptor: generic dialect preset (§6)
 SCOPES = ("record", "sync")
-VENDORS = ("basler", "flir")
+VENDORS = ("basler", "flir", "piopsin")
 VENDOR_ALIASES = {"basler": "basler", "basler ag": "basler", "flir": "flir", "teledyne flir": "flir",
                   "flir systems": "flir", "point grey research": "flir", "point grey": "flir"}
-INTERFACES = ("usb3", "gige", "gige5", "gige10", "cxp")
+INTERFACES = ("usb3", "gige", "gige5", "gige10", "cxp", "network")
 EXCLUDED_INTERFACES = ("bcon", "mipi", "gmsl", "cameralink")
-ROUTES = ("pylon", "pyspin", "gentl")
+ROUTES = ("pylon", "pyspin", "gentl", "piopsin")
 FAMILIES = ("ace2", "ace_classic", "dart", "boost", "pulse", "bfs", "bfs_bd2", "oryx", "firefly", "forge", "gs3",
-            "cm3", "fl3", "bfly")
+            "cm3", "fl3", "bfly", "piopsin")
 DIALECTS = ("basler.ace2", "basler.classic_gige", "basler.classic_usb", "flir.sfnc2", "flir.pgr_legacy",
-            "generic.sfnc2")
+            "generic.sfnc2", "piopsin")
 SCAN_TYPES = ("areascan",)
 COLORS = ("mono", "bayer_rg", "bayer_gb", "bayer_gr", "bayer_bg")
 SHUTTERS = ("global", "rolling", "global_reset")

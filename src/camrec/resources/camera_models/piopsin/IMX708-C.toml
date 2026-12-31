@@ -1,0 +1,23 @@
+schema = "camdesc"
+schema_version = 1
+id = "piopsin/IMX708-C"
+revision = 1
+inherits = "piopsin/_dialect/piopsin"
+
+[meta]
+title = "PiOpsin with Sony IMX708 (Camera Module 3), colour"
+notes = "Recording preset for every board. Trigger timing and image range await qualification on real hardware."
+
+[match]
+vendor = "piopsin"
+model_glob = "IMX708-C/*"
+interfaces = ["network"]
+routes = ["piopsin"]
+
+[identity]
+color = "to_probe"
+shutter = "rolling"
+
+[sensor]
+width_px = 4608
+height_px = 2592

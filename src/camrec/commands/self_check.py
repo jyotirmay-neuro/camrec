@@ -15,6 +15,8 @@ from argparse import Namespace
 from dataclasses import asdict
 from pathlib import Path
 
+from camrec import vendors
+
 ESSENTIAL = ("python", "ffmpeg", "basler_driver", "flir_driver", "cameras", "ram", "disk", "unfinished")
 
 
@@ -26,10 +28,11 @@ def _check(name: str, state: str, detail: str, fix: str = "") -> dict:
 def _driver_checks(env) -> list[dict]:
     """One check per camera vendor: is its SDK route usable, and what exactly to do if not."""
     from camrec.drivers import base, get_driver
-    from camrec.install_help import basler_fix, flir_fix
+    from camrec.install_help import basler_fix, flir_fix, piopsin_fix
 
     out = []
-    for vendor, label, fix in (("basler", "Basler", basler_fix), ("flir", "Teledyne FLIR", flir_fix)):
+    for vendor, label, fix in (("basler", "Basler", basler_fix), ("flir", "Teledyne FLIR", flir_fix),
+                               ("piopsin", "PiOpsin", piopsin_fix)):
         try:
             found = get_driver(vendor, env).enumerate()
         except (ImportError, NotImplementedError, base.DriverError) as exc:
@@ -119,8 +122,7 @@ def collect(cameras: int | None = None, output_dir: Path | None = None, env: dic
             if check["state"] != "ok" and vendors_with_cameras and vendor not in vendors_with_cameras:
                 # Another maker's cameras work: this SDK is only needed for its own cameras.
                 check["state"] = "ok"
-                check["detail"] = ("not installed; only needed for " +
-                                   ("Teledyne FLIR" if vendor == "flir" else "Basler") + " cameras")
+                check["detail"] = f"not installed; only needed for {vendors.label(vendor)} cameras"
         checks += drivers
     try:
         from camrec.controller.controller import enumerate_devices

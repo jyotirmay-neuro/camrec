@@ -15,11 +15,12 @@ from pathlib import Path
 
 BASLER_PACKAGES = ("pypylon>=26.8",)
 FLIR_PACKAGES = ("harvesters>=1.4,<2",)
+PIOPSIN_PACKAGES = ("piopsin[client] @ git+https://github.com/jyotirmay-neuro/piopsin",)
 GENTL_CTI_FILE = "gentl_cti.txt"
 
 
 def _quote(text: str) -> str:
-    return f'"{text}"' if (not text or any(ch in text for ch in " <>|&^()")) else text
+    return f'"{text}"' if (not text or any(ch in text for ch in " <>|&^()[]")) else text
 
 
 def python_exe() -> Path:
@@ -120,6 +121,13 @@ def flir_fix(detail: str = "") -> Fix:
                 "Tell camrec where the producer is: click 'Choose FLIR GenTL producer...' in 'Check & fix', "
                 "or set CAMREC_GENTL_CTI to the full path of Spinnaker_GenTL.cti.",
                 f"Check discovery: {camrec_command('doctor', 'flir')}"))
+
+
+def piopsin_fix(detail: str = "") -> Fix:
+    return Fix("PiOpsin network camera support is not installed" + (f" ({detail})" if detail else "") + ".",
+               (f"Install it (needs Git): {pip_install_command(PIOPSIN_PACKAGES)}",
+                "Or click 'Install PiOpsin support' in the camrec 'Check & fix' tab.",
+                "Restart camrec, then click 'Find cameras'."))
 
 
 def gentl_cti_file() -> Path:

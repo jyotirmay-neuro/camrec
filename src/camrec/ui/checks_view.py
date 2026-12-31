@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QMessageBox,
     QPlainTextEdit,
@@ -31,6 +32,7 @@ LABELS = {
     "ffmpeg": "FFmpeg (video encoder)",
     "basler_driver": "Basler camera support",
     "flir_driver": "Teledyne FLIR camera support",
+    "piopsin_driver": "PiOpsin network camera support",
     "cameras": "Connected cameras",
     "ram": "Free memory (RAM)",
     "disk": "Space for recordings",
@@ -122,7 +124,13 @@ class ChecksView(QWidget):
         add("chooseCti", "Choose FLIR GenTL producer...", self.choose_cti, 2, 2,
             "Pick the Spinnaker_GenTL.cti file installed with the Spinnaker SDK")
         add("doctorFlir", "Check FLIR cameras", lambda: self.run_doctor("flir"), 2, 3)
-        row = 3
+        grid.addWidget(QLabel("PiOpsin"), 3, 0)
+        add("installPiopsin", "Install PiOpsin support", self.install_piopsin, 3, 1,
+            "Installs the client for PiOpsin network cameras (a Raspberry Pi with a camera module)")
+        add("piopsinHosts", "Camera addresses...", self.edit_piopsin_hosts, 3, 2,
+            "Only for cameras that are not found by themselves, for example behind a router")
+        add("doctorPiopsin", "Check PiOpsin cameras", lambda: self.run_doctor("piopsin"), 3, 3)
+        row = 4
         if sys.platform.startswith("linux"):
             grid.addWidget(QLabel("Linux"), row, 0)
             add("doctorLinux", "Show camera permission steps", lambda: self.run_doctor("linux"), row, 1)
@@ -352,6 +360,27 @@ class ChecksView(QWidget):
         self._install("FLIR support (harvesters)", FLIR_PACKAGES,
                       "Install Teledyne FLIR's Spinnaker SDK if you have not, choose its GenTL producer here, "
                       "then close and reopen camrec.")
+
+    def install_piopsin(self):
+        from camrec.install_help import PIOPSIN_PACKAGES
+
+        self._install("PiOpsin support", PIOPSIN_PACKAGES,
+                      "Close and reopen camrec, switch the camera on, then click 'Find cameras' on the Record tab.")
+
+    def edit_piopsin_hosts(self):
+        from camrec.settings import store
+
+        settings = store.load()
+        text, ok = QInputDialog.getText(
+            self, "PiOpsin camera addresses", "Addresses of cameras that are not found by themselves, separated by "
+            "commas (for example 192.168.1.42):", text=str(settings.get("piopsin_hosts") or ""))
+        if not ok:
+            return
+        settings.set("piopsin_hosts", text.strip())
+        store.save(settings)
+        self.controller.reset_drivers()
+        self.changed.emit()
+        self.run_doctor("piopsin")
 
     def choose_cti(self):
         from camrec.install_help import save_gentl_cti
