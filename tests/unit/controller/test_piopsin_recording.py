@@ -104,6 +104,12 @@ def assert_nothing_lost(rig, result):
         assert np.array_equal(image, rig.source.pixels(frame_id)), f"frame {frame_id} differs"
 
 
+def assert_recorded_until(result, camera_ns):
+    """By the time each frame carries: on a busy computer the simulated camera hands frames over a little late."""
+    late = (int(rows(result)[-1]["camera_timestamp_ticks"]) - camera_ns) / 1e9 * FPS
+    assert abs(late) <= 3, f"the last frame is {late:.1f} frames away from the moment of the stop"
+
+
 def events(result):
     return [json.loads(line).get("attributes", {}).get("event") or json.loads(line).get("body")
             for p in result.path.glob("events.jsonl") for line in p.read_text().splitlines()]
@@ -148,14 +154,14 @@ def test_stop_during_an_outage_waits_for_the_rest(rig):
     rig.proxy.cut(refuse=True)
     time.sleep(2)
     rig.cam.stop()
-    taken = rig.source.next_frame_id
+    stopped_ns = rig.source.clock_ns()
     time.sleep(2)
     assert rec.state == "stopping" and not rec.stop_requested.is_set()
     rig.proxy.restore()
     result = rig.cam.wait_finished(60)
     assert result.stop_reason == "user"
     assert_nothing_lost(rig, result)
-    assert abs(result.summary["frames"]["recorded"] - taken) <= 3, "recorded up to the moment of the stop"
+    assert_recorded_until(result, stopped_ns)
 
 
 def test_duration_ends_during_an_outage(rig):
@@ -371,9 +377,9 @@ def test_minute_long_outages(rig):
     rig.proxy.cut(refuse=True)
     time.sleep(5)
     rig.cam.stop()
-    taken = rig.source.next_frame_id
+    stopped_ns = rig.source.clock_ns()
     time.sleep(55)
     rig.proxy.restore()
     result = rig.cam.wait_finished(120)
     assert_nothing_lost(rig, result)
-    assert abs(result.summary["frames"]["recorded"] - taken) <= 3
+    assert_recorded_until(result, stopped_ns)
