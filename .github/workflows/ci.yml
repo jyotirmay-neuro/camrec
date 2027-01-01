@@ -43,7 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-24.04]
+        os: [windows-latest, ubuntu-24.04, macos-15]
         python: ["3.12"]
     env:
       QT_QPA_PLATFORM: offscreen
@@ -69,7 +69,10 @@ jobs:
 
       - name: Install camrec (editable) with dev, GUI and camera extras
         shell: bash
-        run: uv pip install --python "$PY" -e ".[dev,gui,basler,flir]"
+        run: |
+          uv pip install --python "$PY" -e ".[dev,gui,basler,flir,piopsin]"
+          # Without these the PiOpsin tests would skip themselves and the run would still be green.
+          "$PY" -c "import piopsin.client, piopsin.server.service"
 
       - name: Lint
         shell: bash
