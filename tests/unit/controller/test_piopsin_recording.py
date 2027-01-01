@@ -256,14 +256,19 @@ def test_waiting_for_a_dead_camera_can_be_given_up(rig):
 
 
 class Pins:
-    """The camera's GPIO header, driven by the test."""
+    """The camera's GPIO header, driven by the test. Edges carry the time of the camera's clock, as real ones do."""
+
+    def __init__(self, clock_ns):
+        self.clock_ns = clock_ns
 
     def open(self, lines, on_edge):
         self.on_edge = on_edge
         return {}
 
     def drive(self, gpio, high):
-        self.on_edge(gpio, high, time.monotonic_ns())
+        at = self.clock_ns()
+        self.on_edge(gpio, high, at)
+        return at
 
     def write(self, gpio, high):
         pass
@@ -273,7 +278,7 @@ class Pins:
 
 
 def with_lines(rig, *lines):
-    pins = Pins()
+    pins = Pins(rig.source.clock_ns)
     rig.service._pins = lambda: pins
     rig.service._set_lines(list(lines))
     return pins
@@ -285,14 +290,14 @@ def test_ttl_line_starts_and_stops_the_recording(rig):
     time.sleep(4)
     assert rec.state == "recording" and rec.stats.acquired == 0 and rec.stats.disconnects == 0
     assert rec.flow().state == "waiting", "longer than the stall limit, and no camera was given up"
-    pins.drive(17, True)
+    began = pins.drive(17, True)
     time.sleep(1.0)
-    pins.drive(17, False)
+    high_s = (pins.drive(17, False) - began) / 1e9          # a busy computer sleeps longer than asked
     result = rig.cam.wait_finished(60)
     assert result.stop_reason == "ttl"
     s = result.summary
     assert s["joined"]["verified"] is True and s["frames"]["missing"] == 0
-    assert abs(s["frames"]["recorded"] - FPS) <= 2
+    assert abs(s["frames"]["recorded"] - high_s * FPS) <= 2
     ids = [int(r["frame_id"]) for r in rows(result)]
     for frame_id, image in zip(ids, video(rig, result), strict=True):
         assert np.array_equal(image, rig.source.pixels(frame_id))

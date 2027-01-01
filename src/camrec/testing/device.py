@@ -525,8 +525,10 @@ class FakeDevice:
             self.total_delivered += 1
             self.stats["Statistic_Total_Buffer_Count"] += 1
         if self.clock == "real":
+            # Keep to the schedule, as a camera does: a late wake-up must not delay all later frames as well.
+            # After a longer interruption the schedule starts anew instead of delivering a burst.
             now = time.monotonic()
-            if self._t_last is not None:
-                time.sleep(max(0.0, self._t_last + 1.0 / self.true_fps() - now))
-            self._t_last = time.monotonic()
+            due = now if self._t_last is None else self._t_last + 1.0 / self.true_fps()
+            time.sleep(max(0.0, due - now))
+            self._t_last = due if now - due < 0.5 else now
         return RawFrame(arr, fid, block, ts, ox, oy, chunks, reset)
